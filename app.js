@@ -37,8 +37,9 @@ function hojeISO() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-function agoraISO() {
-  return new Date().toISOString().slice(0, 19);
+function agoraISO() {  // hora local, igual ao backlog.py
+  const d = new Date(), p = (n) => String(n).padStart(2, "0");
+  return `${hojeISO()}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 function novoId() {
   const b = crypto.getRandomValues(new Uint8Array(4));
