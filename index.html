@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Backlog">
+<meta name="theme-color" content="#0f172a">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+<title>Backlog</title>
+</head>
+<body>
+<header>
+  <h1>Backlog</h1>
+  <div class="acoes-topo">
+    <button id="btn-atualizar" class="icone" hidden aria-label="Atualizar">⟳</button>
+    <button id="btn-trancar" class="icone" hidden aria-label="Trancar">🔒</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1ª vez: colar o token e criar o PIN -->
+  <section id="tela-config" class="tela" hidden>
+    <p>Primeira vez neste aparelho. Cole a chave do GitHub (fine-grained, só do repositório <b>backlog-dados</b>) e crie um PIN.</p>
+    <label>Chave do GitHub<input id="cfg-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>PIN (mínimo 6 dígitos)<input id="cfg-pin" type="password" inputmode="numeric" autocomplete="off"></label>
+    <label>Repetir PIN<input id="cfg-pin2" type="password" inputmode="numeric" autocomplete="off"></label>
+    <button id="btn-salvar-config" class="primario">Salvar e entrar</button>
+    <p class="nota">A chave fica criptografada neste iPhone com o PIN. Ela nunca sai daqui, a não ser pro GitHub.</p>
+  </section>
+
+  <!-- abrir com PIN -->
+  <section id="tela-pin" class="tela" hidden>
+    <label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+    <button id="btn-entrar" class="primario">Entrar</button>
+    <p id="pin-tentativas" class="nota"></p>
+    <button id="btn-esquecer" class="link">Apagar a chave deste aparelho</button>
+  </section>
+
+  <!-- lista -->
+  <section id="tela-lista" class="tela" hidden>
+    <div id="lista"></div>
+    <button id="btn-novo" class="flutuante" aria-label="Nova tarefa">+</button>
+  </section>
+
+  <p id="status" class="status"></p>
+</main>
+
+<!-- formulário nova/editar -->
+<dialog id="dlg-item">
+  <h2 id="dlg-titulo">Nova tarefa</h2>
+  <label>Tarefa<input id="f-texto" type="text"></label>
+  <label>Detalhe<textarea id="f-detalhe" rows="3"></textarea></label>
+  <label>Seção<select id="f-secao"></select></label>
+  <label>Prazo<input id="f-prazo" type="date"></label>
+  <div class="botoes">
+    <button id="f-cancelar">Cancelar</button>
+    <button id="f-salvar" class="primario">Salvar</button>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
