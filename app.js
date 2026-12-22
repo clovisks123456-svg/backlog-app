@@ -20,6 +20,7 @@ const SECOES = [
 ];
 // Diário (alimentação + treino + prints do Fitness): arquivo separado no mesmo repo privado.
 const ARQ_DIARIO = "diario.json";
+const ARQ_LEITURAS = "leituras.json"; // escrito SÓ pelo PC (Claude): análise de cada foto/print
 const PASTA_PRINTS = "prints";
 const REFEICOES = [
   ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
@@ -39,6 +40,7 @@ let dados = null;      // último backlog lido
 let sha = null;        // versão do arquivo no GitHub
 let diario = null;     // último diário lido
 let shaDiario = null;
+let leituras = {};     // id do registro -> análise do Claude (só leitura aqui)
 let aba = localStorage.getItem(K_ABA) === "diario" ? "diario" : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
@@ -113,7 +115,7 @@ async function abrirToken(pin) {
 function apagarCofre() {
   localStorage.removeItem(K_COFRE);
   localStorage.removeItem(K_TENT);
-  token = null; dados = null; sha = null; diario = null; shaDiario = null;
+  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {};
 }
 
 // ---------- GitHub ----------
@@ -169,6 +171,12 @@ async function lerDiario() {
   const d = JSON.parse(a.texto);
   d.registros = d.registros || [];
   return { d, sha: a.sha };
+}
+async function lerLeituras() {
+  const a = await lerArquivo(ARQ_LEITURAS);
+  if (!a) return {};
+  const j = JSON.parse(a.texto);
+  return (j && typeof j.leituras === "object" && j.leituras) || {};
 }
 // Aplica uma mudança sempre em cima da versão mais nova do GitHub (nunca sobrescreve o PC).
 async function mudar(fn, mensagem) {
@@ -280,13 +288,18 @@ async function comprimirImagem(arquivo) {
   if (!blob) throw new Error("Não consegui ler a imagem.");
   return new Uint8Array(await blob.arrayBuffer());
 }
-async function opPrint(arquivo, data, nota) {
-  status("Enviando o print…");
+// Sobe a foto (print do Fitness ou foto do prato) e devolve o caminho no repo.
+async function enviarFoto(arquivo, data) {
+  status("Enviando a foto…");
   const bytes = await comprimirImagem(arquivo);
   const nome = `${PASTA_PRINTS}/${data}_${agoraISO().slice(11).replace(/:/g, "")}_${novoId()}.jpg`;
-  const ok = await gravarArquivo(nome, bytes, null, `diário (iPhone): print ${data}`);
-  if (!ok) throw new Error("Não consegui enviar o print. Tente de novo.");
-  return opRegistrar({ tipo: "print", data, texto: nota || "", arquivo: nome }, `print ${data}`);
+  const ok = await gravarArquivo(nome, bytes, null, `diário (iPhone): foto ${data}`);
+  if (!ok) throw new Error("Não consegui enviar a foto. Tente de novo.");
+  return nome;
+}
+async function opRegistrarComFoto(campos, foto, mensagem) {
+  if (foto) campos.arquivo = await enviarFoto(foto, campos.data);
+  return opRegistrar(campos, mensagem);
 }
 function refeicaoPadrao() {
   const h = new Date().getHours() + new Date().getMinutes() / 60;
@@ -393,6 +406,13 @@ function cardRegistro(r) {
   topo.append(el("span", "reg-titulo", titulo), el("span", "prazo", r.hora || ""));
   card.appendChild(topo);
   if (r.texto) card.appendChild(el("div", "reg-texto", r.texto));
+  const lt = leituras[r.id];
+  if (lt && lt.resumo) {
+    card.appendChild(el("div", "reg-claude", "🤖 " + lt.resumo));
+    if (lt.comentario && regAbertos.has(r.id)) card.appendChild(el("div", "reg-texto", lt.comentario));
+  } else if (r.arquivo) {
+    card.appendChild(el("div", "prazo", "📷 foto enviada · o Claude lê no bom dia"));
+  }
   if (regAbertos.has(r.id)) {
     const acoes = el("div", "acoes");
     const bEx = el("button", "perigo", "Excluir");
@@ -419,15 +439,24 @@ function renderDiario() {
   const conta = (at) => semana.filter((r) => r.tipo === "treino" && r.atividade === at).length;
   const outros = semana.filter((r) => r.tipo === "treino" && !["academia", "tenis"].includes(r.atividade)).length;
   const diasComida = new Set(semana.filter((r) => r.tipo === "refeicao").map((r) => r.data)).size;
+  let minutos = 0, calorias = 0;
+  for (const r of semana) {
+    const lt = leituras[r.id];
+    if (r.tipo !== "treino" || !lt) continue;
+    minutos += Number(lt.minutos) || 0;
+    calorias += Number(lt.cal_ativas) || 0;
+  }
   resumo.appendChild(el("div", "secao", `📊 Esta semana (desde ${fmtData(seg)})`));
   const grade = el("div", "placar");
   for (const [rot, n] of [["🏋️ Academia", conta("academia")], ["🎾 Tênis", conta("tenis")],
-    ["💪 Outros", outros], ["🍽️ Dias anotando", `${diasComida}/7`]]) {
+    ["💪 Outros", outros], ["⏱️ Minutos*", minutos], ["🔥 Cal ativas*", calorias],
+    ["🍽️ Dias anotando", `${diasComida}/7`]]) {
     const c = el("div", "placar-item");
     c.append(el("div", "placar-n", String(n)), el("div", "placar-rot", rot));
     grade.appendChild(c);
   }
   resumo.appendChild(grade);
+  resumo.appendChild(el("p", "nota", "* dos treinos com print do Fitness que o Claude já leu."));
 
   const limite = new Date(); limite.setDate(limite.getDate() - 14);
   const lim = `${limite.getFullYear()}-${String(limite.getMonth() + 1).padStart(2, "0")}-${String(limite.getDate()).padStart(2, "0")}`;
@@ -456,13 +485,14 @@ function abrirRefeicao() {
   $("r-tipo").value = refeicaoPadrao();
   $("r-data").value = hojeISO();
   $("r-texto").value = "";
+  $("r-foto").value = "";
   $("dlg-refeicao").showModal();
-  $("r-texto").focus();
 }
 function abrirTreino(atividade) {
   $("t-atividade").value = atividade || "outro";
   $("t-data").value = hojeISO();
   $("t-texto").value = "";
+  $("t-foto").value = "";
   $("dlg-treino").showModal();
 }
 function abrirDialogo(item) {
@@ -480,9 +510,10 @@ async function executar(acao) {
 }
 async function carregar() {
   status("Carregando…");
-  const [r, rd] = await Promise.all([lerGitHub(), lerDiario().catch(() => null)]);
+  const [r, rd, lt] = await Promise.all([lerGitHub(), lerDiario().catch(() => null), lerLeituras().catch(() => null)]);
   dados = r.d; sha = r.sha;
   if (rd) { diario = rd.d; shaDiario = rd.sha; }
+  if (lt) leituras = lt;
   render();
   renderDiario();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
@@ -530,7 +561,7 @@ async function salvarConfig() {
   status("");
 }
 function trancar() {
-  token = null; dados = null; sha = null; diario = null; shaDiario = null;
+  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {};
   $("lista").replaceChildren();
   $("diario-lista").replaceChildren();
   $("diario-resumo").replaceChildren();
@@ -552,25 +583,21 @@ function iniciar() {
   $("btn-academia").addEventListener("click", () => abrirTreino("academia"));
   $("btn-tenis").addEventListener("click", () => abrirTreino("tenis"));
   $("btn-outro-treino").addEventListener("click", () => abrirTreino("outro"));
-  $("btn-print").addEventListener("click", () => $("arq-print").click());
-  $("arq-print").addEventListener("change", () => {
-    const f = $("arq-print").files[0];
-    $("arq-print").value = "";
-    if (f) executar(() => opPrint(f, hojeISO(), ""));
-  });
   $("r-cancelar").addEventListener("click", () => $("dlg-refeicao").close());
   $("r-salvar").addEventListener("click", () => {
     const t = $("r-texto").value.trim();
-    if (!t) { $("r-texto").focus(); return; }
+    const foto = $("r-foto").files[0] || null;
+    if (!t && !foto) { $("r-texto").focus(); return; } // precisa de texto OU foto
     const campos = { tipo: "refeicao", refeicao: $("r-tipo").value, data: $("r-data").value || hojeISO(), texto: t };
     $("dlg-refeicao").close();
-    executar(() => opRegistrar(campos, `refeição ${campos.refeicao}`));
+    executar(() => opRegistrarComFoto(campos, foto, `refeição ${campos.refeicao}`));
   });
   $("t-cancelar").addEventListener("click", () => $("dlg-treino").close());
   $("t-salvar").addEventListener("click", () => {
+    const foto = $("t-foto").files[0] || null;
     const campos = { tipo: "treino", atividade: $("t-atividade").value, data: $("t-data").value || hojeISO(), texto: $("t-texto").value };
     $("dlg-treino").close();
-    executar(() => opRegistrar(campos, `treino ${campos.atividade}`));
+    executar(() => opRegistrarComFoto(campos, foto, `treino ${campos.atividade}`));
   });
 
   $("btn-salvar-config").addEventListener("click", () => executar(salvarConfig));

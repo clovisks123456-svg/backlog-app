@@ -61,8 +61,6 @@
         <button id="btn-tenis">🎾 Tênis</button>
         <button id="btn-outro-treino">💪 Outro</button>
       </div>
-      <button id="btn-print">📷 Print do Fitness</button>
-      <input id="arq-print" type="file" accept="image/*" hidden>
       <div id="diario-resumo"></div>
       <div id="diario-lista"></div>
     </div>
@@ -102,7 +100,8 @@
   <h2>🍽️ O que eu comi</h2>
   <label>Refeição<select id="r-tipo"></select></label>
   <label>Dia<input id="r-data" type="date"></label>
-  <label>O que comeu (pode ditar no microfone do teclado)<textarea id="r-texto" rows="5" placeholder="ex.: arroz, feijão, bife, salada, 1 lata de coca"></textarea></label>
+  <label>📷 Foto do prato (opcional)<input id="r-foto" type="file" accept="image/*"></label>
+  <label>O que comeu (pode ditar no microfone do teclado; com foto é opcional)<textarea id="r-texto" rows="4" placeholder="ex.: arroz, feijão, bife, salada, 1 lata de coca"></textarea></label>
   <div class="botoes">
     <button id="r-cancelar">Cancelar</button>
     <button id="r-salvar" class="primario">Salvar</button>
@@ -114,6 +113,7 @@
   <h2>💪 Treino</h2>
   <label>Atividade<select id="t-atividade"></select></label>
   <label>Dia<input id="t-data" type="date"></label>
+  <label>📷 Print do Fitness (opcional)<input id="t-foto" type="file" accept="image/*"></label>
   <label>Anotação (opcional)<textarea id="t-texto" rows="3" placeholder="ex.: perna, 1h; tênis em dupla"></textarea></label>
   <div class="botoes">
     <button id="t-cancelar">Cancelar</button>

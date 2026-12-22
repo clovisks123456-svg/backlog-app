@@ -60,7 +60,9 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 button.grande { background: #16a34a; border-color: #16a34a; color: #fff; font-size: 18px; font-weight: 700; padding: 14px; }
 .linha-botoes { display: flex; gap: 8px; }
 .linha-botoes button { flex: 1; padding: 12px 6px; font-size: 15px; }
-.placar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.placar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.reg-claude { font-size: 13px; color: #a5b4fc; margin-top: 6px; }
+input[type="file"] { font-size: 14px; padding: 8px; }
 .placar-item { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 8px 4px; text-align: center; }
 .placar-n { font-size: 22px; font-weight: 700; }
 .placar-rot { font-size: 11px; color: var(--fraco); }
