@@ -48,6 +48,25 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
   border-radius: 29px; background: #7c3aed; border: none; color: #fff; font-size: 18px; font-weight: 700;
   box-shadow: 0 4px 14px rgba(0,0,0,.4); }
 #d-texto { min-height: 160px; }
+
+/* abas */
+.abas { display: flex; gap: 6px; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 4px; }
+.aba { flex: 1; border: none; background: none; color: var(--fraco); font-weight: 600; padding: 8px; }
+.aba.ativa { background: var(--azul); color: #fff; }
+[hidden] { display: none !important; }
+
+/* diário */
+#view-diario { display: flex; flex-direction: column; gap: 10px; }
+button.grande { background: #16a34a; border-color: #16a34a; color: #fff; font-size: 18px; font-weight: 700; padding: 14px; }
+.linha-botoes { display: flex; gap: 8px; }
+.linha-botoes button { flex: 1; padding: 12px 6px; font-size: 15px; }
+.placar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.placar-item { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 8px 4px; text-align: center; }
+.placar-n { font-size: 22px; font-weight: 700; }
+.placar-rot { font-size: 11px; color: var(--fraco); }
+.reg-topo { display: flex; justify-content: space-between; align-items: baseline; }
+.reg-titulo { font-weight: 600; }
+.reg-texto { font-size: 14px; color: var(--texto); margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 dialog { background: var(--card); color: var(--texto); border: 1px solid var(--borda); border-radius: 16px;
   width: min(92vw, 480px); padding: 16px; }
 dialog::backdrop { background: rgba(0,0,0,.6); }

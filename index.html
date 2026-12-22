@@ -47,7 +47,25 @@
 
   <!-- lista -->
   <section id="tela-lista" class="tela" hidden>
-    <div id="lista"></div>
+    <nav class="abas">
+      <button id="aba-backlog" class="aba">📋 Backlog</button>
+      <button id="aba-diario" class="aba">💪 Diário</button>
+    </nav>
+    <div id="view-backlog">
+      <div id="lista"></div>
+    </div>
+    <div id="view-diario" hidden>
+      <button id="btn-refeicao" class="grande">🍽️ O que eu comi</button>
+      <div class="linha-botoes">
+        <button id="btn-academia">🏋️ Academia</button>
+        <button id="btn-tenis">🎾 Tênis</button>
+        <button id="btn-outro-treino">💪 Outro</button>
+      </div>
+      <button id="btn-print">📷 Print do Fitness</button>
+      <input id="arq-print" type="file" accept="image/*" hidden>
+      <div id="diario-resumo"></div>
+      <div id="diario-lista"></div>
+    </div>
     <button id="btn-despejar" class="despejar">🎤 Despejar</button>
     <button id="btn-novo" class="flutuante" aria-label="Nova tarefa">+</button>
   </section>
@@ -76,6 +94,30 @@
   <div class="botoes">
     <button id="d-cancelar">Cancelar</button>
     <button id="d-salvar" class="primario">Despejar</button>
+  </div>
+</dialog>
+
+<!-- diário: refeição -->
+<dialog id="dlg-refeicao">
+  <h2>🍽️ O que eu comi</h2>
+  <label>Refeição<select id="r-tipo"></select></label>
+  <label>Dia<input id="r-data" type="date"></label>
+  <label>O que comeu (pode ditar no microfone do teclado)<textarea id="r-texto" rows="5" placeholder="ex.: arroz, feijão, bife, salada, 1 lata de coca"></textarea></label>
+  <div class="botoes">
+    <button id="r-cancelar">Cancelar</button>
+    <button id="r-salvar" class="primario">Salvar</button>
+  </div>
+</dialog>
+
+<!-- diário: treino -->
+<dialog id="dlg-treino">
+  <h2>💪 Treino</h2>
+  <label>Atividade<select id="t-atividade"></select></label>
+  <label>Dia<input id="t-data" type="date"></label>
+  <label>Anotação (opcional)<textarea id="t-texto" rows="3" placeholder="ex.: perna, 1h; tênis em dupla"></textarea></label>
+  <div class="botoes">
+    <button id="t-cancelar">Cancelar</button>
+    <button id="t-salvar" class="primario">Salvar</button>
   </div>
 </dialog>
 

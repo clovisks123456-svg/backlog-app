@@ -18,14 +18,29 @@ const SECOES = [
   ["pos_black", "📅 Depois da Black"],
   ["futuro", "🗓️ Mais pra frente"],
 ];
+// Diário (alimentação + treino + prints do Fitness): arquivo separado no mesmo repo privado.
+const ARQ_DIARIO = "diario.json";
+const PASTA_PRINTS = "prints";
+const REFEICOES = [
+  ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
+  ["jantar", "🌙 Jantar"], ["beliscada", "🍫 Beliscada"], ["bebida", "🍺 Bebida"],
+];
+const ATIVIDADES = [
+  ["academia", "🏋️ Academia"], ["tenis", "🎾 Tênis"], ["caminhada", "🚶 Caminhada"],
+  ["corrida", "🏃 Corrida"], ["outro", "💪 Outro"],
+];
 const ITERACOES = 600000;       // PBKDF2
 const MAX_TENTATIVAS = 5;       // PIN errado 5x = apaga a chave do aparelho
 const TRANCA_MS = 5 * 60 * 1000; // em segundo plano > 5 min = pede PIN de novo
-const K_COFRE = "bk_cofre", K_TENT = "bk_tentativas";
+const K_COFRE = "bk_cofre", K_TENT = "bk_tentativas", K_ABA = "bk_aba";
 
 let token = null;      // só em memória
 let dados = null;      // último backlog lido
 let sha = null;        // versão do arquivo no GitHub
+let diario = null;     // último diário lido
+let shaDiario = null;
+let aba = localStorage.getItem(K_ABA) === "diario" ? "diario" : "backlog";
+const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
 const abertos = new Set();   // itens expandidos
@@ -71,6 +86,7 @@ function mostrar(tela) {
   const logado = tela === "tela-lista";
   $("btn-atualizar").hidden = !logado;
   $("btn-trancar").hidden = !logado;
+  if (logado) trocarAba(aba);
 }
 
 // ---------- cofre (token criptografado com o PIN) ----------
@@ -97,11 +113,12 @@ async function abrirToken(pin) {
 function apagarCofre() {
   localStorage.removeItem(K_COFRE);
   localStorage.removeItem(K_TENT);
-  token = null; dados = null; sha = null;
+  token = null; dados = null; sha = null; diario = null; shaDiario = null;
 }
 
 // ---------- GitHub ----------
-const URL_ARQ = () => `https://api.github.com/repos/${CONFIG.owner}/${CONFIG.repo}/contents/${CONFIG.path}`;
+const URL_ARQ = (caminho = CONFIG.path) =>
+  `https://api.github.com/repos/${CONFIG.owner}/${CONFIG.repo}/contents/${caminho}`;
 function cabecalhos() {
   return {
     "Authorization": `Bearer ${token}`,
@@ -109,30 +126,49 @@ function cabecalhos() {
     "X-GitHub-Api-Version": "2022-11-28",
   };
 }
-async function lerGitHub() {
-  const r = await fetch(`${URL_ARQ()}?ref=${CONFIG.branch}&t=${Date.now()}`, { headers: cabecalhos(), cache: "no-store" });
+// Lê um arquivo do repo. Devolve null se não existe (404).
+async function lerArquivo(caminho) {
+  const r = await fetch(`${URL_ARQ(caminho)}?ref=${CONFIG.branch}&t=${Date.now()}`, { headers: cabecalhos(), cache: "no-store" });
   if (r.status === 401) throw new Error("Chave recusada (vencida ou apagada). Toque em 🔒 e depois em 'Apagar a chave' pra colar uma nova.");
-  if (r.status === 404) throw new Error("Não achei o backlog no GitHub (a chave tem acesso ao repo backlog-dados?).");
+  if (r.status === 404) return null;
   if (!r.ok) throw new Error(`GitHub respondeu ${r.status}.`);
   const j = await r.json();
-  const texto = new TextDecoder().decode(deB64(j.content));
-  const d = JSON.parse(texto);
-  d.itens = d.itens || [];
-  return { d, sha: j.sha };
+  return { texto: new TextDecoder().decode(deB64(j.content || "")), sha: j.sha };
 }
-async function gravarGitHub(d, shaAtual, mensagem) {
-  const corpo = {
-    message: `backlog (iPhone): ${mensagem}`.slice(0, 120),
-    content: b64(new TextEncoder().encode(JSON.stringify(d, null, 2))),
-    sha: shaAtual,
-    branch: CONFIG.branch,
-  };
-  const r = await fetch(URL_ARQ(), { method: "PUT", headers: { ...cabecalhos(), "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+// Grava bytes num arquivo. shaAtual null = arquivo novo. Devolve o sha novo, ou null em conflito.
+async function gravarArquivo(caminho, bytes, shaAtual, mensagem) {
+  const corpo = { message: mensagem.slice(0, 120), content: b64(bytes), branch: CONFIG.branch };
+  if (shaAtual) corpo.sha = shaAtual;
+  const r = await fetch(URL_ARQ(caminho), { method: "PUT", headers: { ...cabecalhos(), "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
   if (r.status === 409 || r.status === 422) return null; // alguém (o PC) gravou antes: tenta de novo
   if (r.status === 401) throw new Error("Chave recusada (vencida ou apagada).");
   if (r.status === 403) throw new Error("A chave não tem permissão de gravar (Contents: Read and write).");
   if (!r.ok) throw new Error(`GitHub respondeu ${r.status} ao gravar.`);
   return (await r.json()).content.sha;
+}
+async function apagarArquivo(caminho, mensagem) {
+  const atual = await lerArquivo(caminho);
+  if (!atual) return;
+  const r = await fetch(URL_ARQ(caminho), { method: "DELETE", headers: { ...cabecalhos(), "Content-Type": "application/json" },
+    body: JSON.stringify({ message: mensagem.slice(0, 120), sha: atual.sha, branch: CONFIG.branch }) });
+  if (!r.ok && r.status !== 404) throw new Error(`GitHub respondeu ${r.status} ao apagar o print.`);
+}
+async function lerGitHub() {
+  const a = await lerArquivo(CONFIG.path);
+  if (!a) throw new Error("Não achei o backlog no GitHub (a chave tem acesso ao repo backlog-dados?).");
+  const d = JSON.parse(a.texto);
+  d.itens = d.itens || [];
+  return { d, sha: a.sha };
+}
+function gravarGitHub(d, shaAtual, mensagem) {
+  return gravarArquivo(CONFIG.path, new TextEncoder().encode(JSON.stringify(d, null, 2)), shaAtual, `backlog (iPhone): ${mensagem}`);
+}
+async function lerDiario() {
+  const a = await lerArquivo(ARQ_DIARIO);
+  if (!a) return { d: { versao: 1, registros: [] }, sha: null }; // primeira vez: cria no 1º registro
+  const d = JSON.parse(a.texto);
+  d.registros = d.registros || [];
+  return { d, sha: a.sha };
 }
 // Aplica uma mudança sempre em cima da versão mais nova do GitHub (nunca sobrescreve o PC).
 async function mudar(fn, mensagem) {
@@ -202,6 +238,59 @@ function opEditar(id, texto, detalhe, prazo, secao) {
 }
 function opExcluir(id) {
   return mudar((d) => { d.itens = d.itens.filter((i) => i.id !== id); }, "exclui item");
+}
+
+// ---------- diário ----------
+async function mudarDiario(fn, mensagem) {
+  status("Salvando…");
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    const atual = await lerDiario();
+    fn(atual.d);
+    atual.d.atualizado_em = agoraISO();
+    const bytes = new TextEncoder().encode(JSON.stringify(atual.d, null, 2));
+    const novoSha = await gravarArquivo(ARQ_DIARIO, bytes, atual.sha, `diário (iPhone): ${mensagem}`);
+    if (novoSha) {
+      diario = atual.d; shaDiario = novoSha;
+      renderDiario();
+      status("Salvo ✓");
+      setTimeout(() => status(""), 1500);
+      return;
+    }
+  }
+  throw new Error("Não consegui salvar (conflito). Toque em ⟳ e tente de novo.");
+}
+function opRegistrar(campos, mensagem) {
+  const reg = { id: novoId(), data: hojeISO(), hora: agoraISO().slice(11, 16), ...campos };
+  if (reg.texto !== undefined) reg.texto = String(reg.texto).trim();
+  return mudarDiario((d) => { d.registros.push(reg); }, mensagem);
+}
+function opExcluirRegistro(id) {
+  const reg = diario && diario.registros.find((r) => r.id === id);
+  return mudarDiario((d) => { d.registros = d.registros.filter((r) => r.id !== id); }, "exclui registro")
+    .then(() => (reg && reg.arquivo ? apagarArquivo(reg.arquivo, "diário (iPhone): apaga print") : null));
+}
+// Print do Fitness: reduz pra JPEG ~1080px de largura (lê bem e fica leve) e sobe pra prints/.
+async function comprimirImagem(arquivo) {
+  const bmp = await createImageBitmap(arquivo);
+  const esc = Math.min(1, 1080 / bmp.width);
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+  if (!blob) throw new Error("Não consegui ler a imagem.");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+async function opPrint(arquivo, data, nota) {
+  status("Enviando o print…");
+  const bytes = await comprimirImagem(arquivo);
+  const nome = `${PASTA_PRINTS}/${data}_${agoraISO().slice(11).replace(/:/g, "")}_${novoId()}.jpg`;
+  const ok = await gravarArquivo(nome, bytes, null, `diário (iPhone): print ${data}`);
+  if (!ok) throw new Error("Não consegui enviar o print. Tente de novo.");
+  return opRegistrar({ tipo: "print", data, texto: nota || "", arquivo: nome }, `print ${data}`);
+}
+function refeicaoPadrao() {
+  const h = new Date().getHours() + new Date().getMinutes() / 60;
+  return h < 10.5 ? "cafe" : h < 15 ? "almoco" : h < 18.5 ? "lanche" : "jantar";
 }
 
 // ---------- tela ----------
@@ -277,6 +366,105 @@ function render() {
     }
   }
 }
+function segundaDaSemana(iso) {
+  const [a, m, d] = iso.split("-").map(Number);
+  const dt = new Date(a, m - 1, d);
+  dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+function rotuloDia(iso) {
+  const h = hojeISO();
+  const ontem = new Date(); ontem.setDate(ontem.getDate() - 1);
+  const o = `${ontem.getFullYear()}-${String(ontem.getMonth() + 1).padStart(2, "0")}-${String(ontem.getDate()).padStart(2, "0")}`;
+  if (iso === h) return "Hoje";
+  if (iso === o) return "Ontem";
+  const [a, m, d] = iso.split("-").map(Number);
+  const dia = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"][new Date(a, m - 1, d).getDay()];
+  return `${dia} ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
+function cardRegistro(r) {
+  const nomes = Object.fromEntries([...REFEICOES, ...ATIVIDADES]);
+  const card = el("div", "item reg");
+  let titulo;
+  if (r.tipo === "refeicao") titulo = nomes[r.refeicao] || "🍽️ Refeição";
+  else if (r.tipo === "treino") titulo = nomes[r.atividade] || "💪 Treino";
+  else titulo = "📷 Print do Fitness";
+  const topo = el("div", "reg-topo");
+  topo.append(el("span", "reg-titulo", titulo), el("span", "prazo", r.hora || ""));
+  card.appendChild(topo);
+  if (r.texto) card.appendChild(el("div", "reg-texto", r.texto));
+  if (regAbertos.has(r.id)) {
+    const acoes = el("div", "acoes");
+    const bEx = el("button", "perigo", "Excluir");
+    bEx.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (confirm(`Excluir "${titulo}" de ${rotuloDia(r.data)}?`)) executar(() => opExcluirRegistro(r.id));
+    });
+    acoes.appendChild(bEx);
+    card.appendChild(acoes);
+  }
+  card.addEventListener("click", () => {
+    regAbertos.has(r.id) ? regAbertos.delete(r.id) : regAbertos.add(r.id);
+    renderDiario();
+  });
+  return card;
+}
+function renderDiario() {
+  const box = $("diario-lista"), resumo = $("diario-resumo");
+  box.replaceChildren(); resumo.replaceChildren();
+  if (!diario) return;
+  const regs = diario.registros;
+  const seg = segundaDaSemana(hojeISO());
+  const semana = regs.filter((r) => r.data >= seg);
+  const conta = (at) => semana.filter((r) => r.tipo === "treino" && r.atividade === at).length;
+  const outros = semana.filter((r) => r.tipo === "treino" && !["academia", "tenis"].includes(r.atividade)).length;
+  const diasComida = new Set(semana.filter((r) => r.tipo === "refeicao").map((r) => r.data)).size;
+  resumo.appendChild(el("div", "secao", `📊 Esta semana (desde ${fmtData(seg)})`));
+  const grade = el("div", "placar");
+  for (const [rot, n] of [["🏋️ Academia", conta("academia")], ["🎾 Tênis", conta("tenis")],
+    ["💪 Outros", outros], ["🍽️ Dias anotando", `${diasComida}/7`]]) {
+    const c = el("div", "placar-item");
+    c.append(el("div", "placar-n", String(n)), el("div", "placar-rot", rot));
+    grade.appendChild(c);
+  }
+  resumo.appendChild(grade);
+
+  const limite = new Date(); limite.setDate(limite.getDate() - 14);
+  const lim = `${limite.getFullYear()}-${String(limite.getMonth() + 1).padStart(2, "0")}-${String(limite.getDate()).padStart(2, "0")}`;
+  const recentes = regs.filter((r) => r.data >= lim)
+    .sort((a, b) => b.data.localeCompare(a.data) || (b.hora || "").localeCompare(a.hora || ""));
+  if (!recentes.length) {
+    box.appendChild(el("p", "nota", "Nada anotado ainda. Use os botões acima: o que comeu, treino ou print do Fitness."));
+    return;
+  }
+  let diaAtual = null;
+  for (const r of recentes) {
+    if (r.data !== diaAtual) { diaAtual = r.data; box.appendChild(el("div", "secao", rotuloDia(r.data))); }
+    box.appendChild(cardRegistro(r));
+  }
+}
+function trocarAba(nova) {
+  aba = nova;
+  localStorage.setItem(K_ABA, nova);
+  $("view-backlog").hidden = nova !== "backlog";
+  $("view-diario").hidden = nova !== "diario";
+  $("aba-backlog").classList.toggle("ativa", nova === "backlog");
+  $("aba-diario").classList.toggle("ativa", nova === "diario");
+  $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
+}
+function abrirRefeicao() {
+  $("r-tipo").value = refeicaoPadrao();
+  $("r-data").value = hojeISO();
+  $("r-texto").value = "";
+  $("dlg-refeicao").showModal();
+  $("r-texto").focus();
+}
+function abrirTreino(atividade) {
+  $("t-atividade").value = atividade || "outro";
+  $("t-data").value = hojeISO();
+  $("t-texto").value = "";
+  $("dlg-treino").showModal();
+}
 function abrirDialogo(item) {
   editandoId = item ? item.id : null;
   $("dlg-titulo").textContent = item ? "Editar tarefa" : "Nova tarefa";
@@ -292,10 +480,12 @@ async function executar(acao) {
 }
 async function carregar() {
   status("Carregando…");
-  const r = await lerGitHub();
+  const [r, rd] = await Promise.all([lerGitHub(), lerDiario().catch(() => null)]);
   dados = r.d; sha = r.sha;
+  if (rd) { diario = rd.d; shaDiario = rd.sha; }
   render();
-  status("");
+  renderDiario();
+  status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
 
 // ---------- fluxo ----------
@@ -340,14 +530,48 @@ async function salvarConfig() {
   status("");
 }
 function trancar() {
-  token = null; dados = null; sha = null;
+  token = null; dados = null; sha = null; diario = null; shaDiario = null;
   $("lista").replaceChildren();
+  $("diario-lista").replaceChildren();
+  $("diario-resumo").replaceChildren();
   mostrar("tela-pin");
 }
 
 function iniciar() {
   const sel = $("f-secao");
   for (const [k, r] of SECOES) { const o = el("option", "", r); o.value = k; sel.appendChild(o); }
+  for (const [k, r] of REFEICOES) { const o = el("option", "", r); o.value = k; $("r-tipo").appendChild(o); }
+  for (const [k, r] of ATIVIDADES) { const o = el("option", "", r); o.value = k; $("t-atividade").appendChild(o); }
+
+  // abas
+  $("aba-backlog").addEventListener("click", () => trocarAba("backlog"));
+  $("aba-diario").addEventListener("click", () => trocarAba("diario"));
+
+  // diário
+  $("btn-refeicao").addEventListener("click", abrirRefeicao);
+  $("btn-academia").addEventListener("click", () => abrirTreino("academia"));
+  $("btn-tenis").addEventListener("click", () => abrirTreino("tenis"));
+  $("btn-outro-treino").addEventListener("click", () => abrirTreino("outro"));
+  $("btn-print").addEventListener("click", () => $("arq-print").click());
+  $("arq-print").addEventListener("change", () => {
+    const f = $("arq-print").files[0];
+    $("arq-print").value = "";
+    if (f) executar(() => opPrint(f, hojeISO(), ""));
+  });
+  $("r-cancelar").addEventListener("click", () => $("dlg-refeicao").close());
+  $("r-salvar").addEventListener("click", () => {
+    const t = $("r-texto").value.trim();
+    if (!t) { $("r-texto").focus(); return; }
+    const campos = { tipo: "refeicao", refeicao: $("r-tipo").value, data: $("r-data").value || hojeISO(), texto: t };
+    $("dlg-refeicao").close();
+    executar(() => opRegistrar(campos, `refeição ${campos.refeicao}`));
+  });
+  $("t-cancelar").addEventListener("click", () => $("dlg-treino").close());
+  $("t-salvar").addEventListener("click", () => {
+    const campos = { tipo: "treino", atividade: $("t-atividade").value, data: $("t-data").value || hojeISO(), texto: $("t-texto").value };
+    $("dlg-treino").close();
+    executar(() => opRegistrar(campos, `treino ${campos.atividade}`));
+  });
 
   $("btn-salvar-config").addEventListener("click", () => executar(salvarConfig));
   $("btn-entrar").addEventListener("click", () => executar(entrarComPin));
