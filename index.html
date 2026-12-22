@@ -48,6 +48,7 @@
   <!-- lista -->
   <section id="tela-lista" class="tela" hidden>
     <div id="lista"></div>
+    <button id="btn-despejar" class="despejar">🎤 Despejar</button>
     <button id="btn-novo" class="flutuante" aria-label="Nova tarefa">+</button>
   </section>
 
@@ -64,6 +65,17 @@
   <div class="botoes">
     <button id="f-cancelar">Cancelar</button>
     <button id="f-salvar" class="primario">Salvar</button>
+  </div>
+</dialog>
+
+<!-- despejo por voz -->
+<dialog id="dlg-despejo">
+  <h2>🎤 Despejar</h2>
+  <p class="nota">Toque no microfone do teclado e fale tudo de uma vez, do jeito que vier. No bom dia o Claude separa em tarefas, com seção e prazo. (Nada do Projeto Aurora aqui.)</p>
+  <textarea id="d-texto" rows="7" placeholder="ex.: amanhã ligar pro Marcos da NF, sexta pagar o fulano, ver grade do Olympikus 42..."></textarea>
+  <div class="botoes">
+    <button id="d-cancelar">Cancelar</button>
+    <button id="d-salvar" class="primario">Despejar</button>
   </div>
 </dialog>
 

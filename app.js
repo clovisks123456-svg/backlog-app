@@ -11,6 +11,7 @@ const CONFIG = {
   branch: "main",
 };
 const SECOES = [
+  ["entrada", "📥 Caixa de entrada"],  // despejos por voz; o Claude organiza no bom dia
   ["agora", "🔥 Agora"],
   ["so_voce", "👤 Só você pode fazer"],
   ["cadastro", "📦 Cadastro"],
@@ -155,12 +156,17 @@ async function mudar(fn, mensagem) {
 // ---------- operações (mesma lógica do backlog.py) ----------
 function achar(d, id) { return d.itens.find((i) => i.id === id); }
 
-function opAdicionar(secao, texto, detalhe, prazo) {
+function opAdicionar(secao, texto, detalhe, prazo, extra = {}) {
   const item = {
     id: novoId(), secao, texto: texto.trim(), detalhe: (detalhe || "").trim(),
-    prazo: prazo || null, feito: false, criado_em: hojeISO(), feito_em: null,
+    prazo: prazo || null, feito: false, criado_em: hojeISO(), feito_em: null, ...extra,
   };
   return mudar((d) => { d.itens.push(item); }, `+ ${item.texto.slice(0, 50)}`);
+}
+function opDespejar(texto) {
+  const hora = agoraISO().slice(11, 16);
+  return opAdicionar("entrada", texto, "", null, { despejo: true, criado_as: hora })
+    .then(() => status("Despejado ✓ No bom dia o Claude organiza."));
 }
 function opMarcar(id, feito) {
   const proxId = novoId();
@@ -221,6 +227,8 @@ function cardItem(item) {
     const h = hojeISO();
     const cls = item.prazo < h ? "prazo vencido" : item.prazo === h ? "prazo hoje" : "prazo";
     txt.appendChild(el("div", cls, (item.prazo < h ? "venceu " : item.prazo === h ? "hoje " : "") + fmtData(item.prazo) + (item.repete ? " · mensal" : "")));
+  } else if (item.despejo && !item.feito) {
+    txt.appendChild(el("div", "prazo", `despejo ${fmtData(item.criado_em)} ${item.criado_as || ""} · aguardando o Claude`));
   } else if (item.feito && item.feito_em) {
     txt.appendChild(el("div", "prazo", "feito " + fmtData(item.feito_em)));
   }
@@ -350,6 +358,18 @@ function iniciar() {
   $("btn-atualizar").addEventListener("click", () => executar(carregar));
   $("btn-trancar").addEventListener("click", trancar);
   $("btn-novo").addEventListener("click", () => abrirDialogo(null));
+  $("btn-despejar").addEventListener("click", () => {
+    $("d-texto").value = "";
+    $("dlg-despejo").showModal();
+    $("d-texto").focus();
+  });
+  $("d-cancelar").addEventListener("click", () => $("dlg-despejo").close());
+  $("d-salvar").addEventListener("click", () => {
+    const t = $("d-texto").value.trim();
+    if (!t) { $("d-texto").focus(); return; }
+    $("dlg-despejo").close();
+    executar(() => opDespejar(t));
+  });
   $("f-cancelar").addEventListener("click", () => $("dlg-item").close());
   $("f-salvar").addEventListener("click", () => {
     const texto = $("f-texto").value, detalhe = $("f-detalhe").value, secao = $("f-secao").value, prazo = $("f-prazo").value;
