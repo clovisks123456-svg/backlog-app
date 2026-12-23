@@ -40,6 +40,9 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .item .prazo.hoje { color: var(--laranja); font-weight: 600; }
 .item .detalhe { font-size: 14px; color: var(--fraco); margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
 .item .acoes { display: flex; gap: 8px; margin-top: 10px; }
+.face-btn { display: block; width: 100%; margin: 0 0 18px; font-size: 18px; padding: 14px; }
+.oferta-face { background: var(--card); border: 1px solid var(--azul); border-radius: 12px; padding: 12px 14px; margin: 0 0 12px; font-size: 15px; }
+.oferta-face .botoes { margin-top: 10px; }
 .aviso-btn { display: block; width: 100%; margin: 0 0 12px; }
 .bd-card { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 4px 14px 12px; }
 .bd-titulo { font-weight: 700; font-size: 16px; margin: 14px 0 4px; }

@@ -102,6 +102,7 @@ function mostrar(tela) {
   const logado = tela === "tela-lista";
   $("btn-atualizar").hidden = !logado;
   $("btn-trancar").hidden = !logado;
+  if (tela === "tela-pin") $("btn-face").hidden = !(faceSuportado() && localStorage.getItem(K_FACE));
   if (logado) trocarAba(aba);
 }
 
@@ -126,9 +127,80 @@ async function abrirToken(pin) {
   const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(c.iv) }, chave, deB64(c.ct));
   return new TextDecoder().decode(pt);
 }
+// ---------- Face ID (chave de acesso / WebAuthn com PRF) ----------
+// A chave de acesso (no chaveiro do iPhone, só abre com Face ID) devolve um segredo fixo (PRF) pra este app.
+// Esse segredo vira a chave AES que tranca uma 2ª cópia do token. Nada vai pra servidor nenhum.
+// O PIN continua valendo (cofre de sempre); apagar a chave do aparelho apaga os dois.
+const K_FACE = "bk_cofre_face", K_FACE_NAO = "bk_face_nao";
+function faceSuportado() { return !!(window.PublicKeyCredential && navigator.credentials && crypto.subtle); }
+async function chaveDoPrf(prf) {
+  return crypto.subtle.importKey("raw", new Uint8Array(prf), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function prfComFace(credId, salt) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname, timeout: 60000,
+    allowCredentials: [{ type: "public-key", id: credId }], userVerification: "required",
+    extensions: { prf: { eval: { first: salt } } } } });
+  const r = a && a.getClientExtensionResults().prf;
+  if (!r || !r.results || !r.results.first) throw new Error("sem PRF");
+  return r.results.first;
+}
+async function ativarFace() {
+  if (!token) return;
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  let cred;
+  try {
+    cred = await navigator.credentials.create({ publicKey: {
+      rp: { name: "Backlog", id: location.hostname },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "backlog", displayName: "Backlog" },
+      challenge: crypto.getRandomValues(new Uint8Array(32)), timeout: 60000,
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
+      extensions: { prf: { eval: { first: salt } } } } });
+  } catch { status("Face ID cancelado: segue com o PIN.", true); return; }
+  const ext = cred.getClientExtensionResults().prf || {};
+  if (ext.enabled === false) {
+    localStorage.setItem(K_FACE_NAO, "1"); $("oferta-face").hidden = true;
+    status("Esse iPhone ainda não deixa (precisa do iOS 18). Segue com o PIN.", true); return;
+  }
+  const credId = new Uint8Array(cred.rawId);
+  let prf = ext.results && ext.results.first;
+  if (!prf) {
+    status("Agora confirma o Face ID mais uma vez…");
+    try { prf = await prfComFace(credId, salt); }
+    catch { status("Não deu pra ligar o Face ID neste iPhone. Segue com o PIN.", true); return; }
+  }
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await chaveDoPrf(prf), new TextEncoder().encode(token)));
+  localStorage.setItem(K_FACE, JSON.stringify({ v: 1, cred: b64(credId), salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
+  $("oferta-face").hidden = true;
+  status("🙂 Face ID ligado! Na próxima vez é só olhar pro celular.");
+}
+async function entrarComFace() {
+  const c = JSON.parse(localStorage.getItem(K_FACE) || "null");
+  if (!c) return;
+  status("Abrindo…");
+  try {
+    const prf = await prfComFace(deB64(c.cred), deB64(c.salt));
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: deB64(c.iv) }, await chaveDoPrf(prf), deB64(c.ct));
+    token = new TextDecoder().decode(pt);
+  } catch {
+    status("Face ID não abriu. Entra com o PIN.", true);
+    $("pin").focus();
+    return;
+  }
+  mostrar("tela-lista");
+  executar(carregar);
+}
+function ofertaFace() {  // depois de entrar com PIN: oferece ligar o Face ID (uma vez; "Agora não" esconde)
+  $("oferta-face").hidden = !faceSuportado() || !!localStorage.getItem(K_FACE) || !!localStorage.getItem(K_FACE_NAO);
+}
+
 function apagarCofre() {
   localStorage.removeItem(K_COFRE);
   localStorage.removeItem(K_TENT);
+  localStorage.removeItem(K_FACE);
+  localStorage.removeItem(K_FACE_NAO);
   token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
 }
 
@@ -728,6 +800,7 @@ async function entrarComPin() {
   localStorage.setItem(K_TENT, "0");
   $("pin-tentativas").textContent = "";
   mostrar("tela-lista");
+  ofertaFace();
   executar(carregar);
 }
 async function salvarConfig() {
@@ -742,8 +815,10 @@ async function salvarConfig() {
   } catch (e) { token = null; status(e.message, true); return; }
   status("Guardando a chave…");
   await guardarToken(tok, p1);
+  localStorage.removeItem(K_FACE); // chave nova: o Face ID antigo trancava a chave velha
   $("cfg-token").value = $("cfg-pin").value = $("cfg-pin2").value = "";
   mostrar("tela-lista");
+  ofertaFace();
   status("");
 }
 function trancar() {
@@ -801,6 +876,9 @@ function iniciar() {
 
   $("btn-salvar-config").addEventListener("click", () => executar(salvarConfig));
   $("btn-entrar").addEventListener("click", () => executar(entrarComPin));
+  $("btn-face").addEventListener("click", () => executar(entrarComFace));
+  $("btn-ativar-face").addEventListener("click", () => executar(ativarFace));
+  $("btn-face-nao").addEventListener("click", () => { localStorage.setItem(K_FACE_NAO, "1"); $("oferta-face").hidden = true; });
   $("pin").addEventListener("keydown", (e) => { if (e.key === "Enter") executar(entrarComPin); });
   $("btn-esquecer").addEventListener("click", () => {
     if (confirm("Apagar a chave deste aparelho? Vai precisar colar de novo.")) { apagarCofre(); mostrar("tela-config"); }

@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261223e">
+<link rel="stylesheet" href="app.css?v=20261223f">
 <title>Backlog</title>
 </head>
 <body>
@@ -39,6 +39,7 @@
 
   <!-- abrir com PIN -->
   <section id="tela-pin" class="tela" hidden>
+    <button id="btn-face" class="primario face-btn" hidden>🙂 Entrar com Face ID</button>
     <label>PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off"></label>
     <button id="btn-entrar" class="primario">Entrar</button>
     <p id="pin-tentativas" class="nota"></p>
@@ -47,6 +48,13 @@
 
   <!-- lista -->
   <section id="tela-lista" class="tela" hidden>
+    <div id="oferta-face" class="oferta-face" hidden>
+      <span>🙂 Entrar com Face ID nas próximas vezes? (o PIN continua de reserva)</span>
+      <div class="botoes">
+        <button id="btn-face-nao">Agora não</button>
+        <button id="btn-ativar-face" class="primario">Ativar Face ID</button>
+      </div>
+    </div>
     <nav class="abas">
       <button id="aba-bomdia" class="aba">☀️ Bom dia</button>
       <button id="aba-backlog" class="aba">📋 Backlog</button>
@@ -127,6 +135,6 @@
 </dialog>
 
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261223e"></script>
+<script src="app.js?v=20261223f"></script>
 </body>
 </html>
