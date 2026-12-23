@@ -22,6 +22,11 @@ const ARQ_DIARIO = "diario.json";
 const ARQ_LEITURAS = "leituras.json"; // escrito SÓ pelo PC (Claude): análise de cada foto/print
 const ARQ_BOMDIA = "bomdia.json";     // escrito SÓ pelo agente das 5h no PC
 const PASTA_PRINTS = "prints";
+// Aviso das 5h (Web Push): o app grava a inscrição em push.json, o PC (agente/publicar.py) manda o aviso.
+// Chave PÚBLICA do VAPID; a privada fica só no PC (~/.config/kawacki_agente, fora do git).
+const ARQ_PUSH = "push.json";
+const VAPID_PUB = "BF6wTTRgc0XALZ-xo1KC_OsTh5_SgZCTqi_3QnkC-nL701qipc7fKh0hRQda1XcgiN9Fo5klNYFNzvc0WFF6pLA";
+const K_PUSH = "bk_push_ok";
 const REFEICOES = [
   ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
   ["jantar", "🌙 Jantar"], ["beliscada", "🍫 Beliscada"], ["bebida", "🍺 Bebida"],
@@ -43,7 +48,8 @@ let shaDiario = null;
 let leituras = {};     // id do registro -> análise do Claude (só leitura aqui)
 let bomdia = null;     // bomdia.json do agente das 5h (só leitura aqui)
 let bomdiaBruto = false;
-let aba = ["diario", "bomdia"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
+let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
+  : ["diario", "bomdia"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
@@ -566,9 +572,56 @@ function renderDiario() {
   }
 }
 // Texto simples do agente: "## " = título, "- " = item, resto = parágrafo. Tudo via textContent.
+// ---------- aviso das 5h (Web Push) ----------
+function pushSuportado() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function chaveVapid(s) {
+  const b = atob((s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+function blocoAviso(box) {
+  if (!pushSuportado()) {
+    if (!navigator.standalone && /iPhone|iPad/.test(navigator.userAgent))
+      box.appendChild(el("p", "nota", "🔔 Pra receber o aviso das 5h, abra o app pelo ícone da tela inicial."));
+    return;
+  }
+  if (Notification.permission === "denied") {
+    box.appendChild(el("p", "nota", "🔕 Notificação bloqueada. Pra ligar: Ajustes › Notificações › Backlog."));
+    return;
+  }
+  if (Notification.permission === "granted" && localStorage.getItem(K_PUSH) === "1") return; // já ligado
+  const b = el("button", "primario aviso-btn", "🔔 Receber aviso às 5h quando o bom dia ficar pronto");
+  b.addEventListener("click", () => executar(ativarAviso));
+  box.appendChild(b);
+}
+async function ativarAviso() {
+  const perm = await Notification.requestPermission(); // tem que ser o 1º await (toque do usuário)
+  if (perm !== "granted") { status("Sem permissão de notificação: nada ligado.", true); renderBomdia(); return; }
+  status("Ligando o aviso…");
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription())
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveVapid(VAPID_PUB) });
+  const nova = { ...sub.toJSON(), criado_em: agoraISO(), aparelho: /iPad/.test(navigator.userAgent) ? "iPad" : "iPhone" };
+  for (let t = 0; t < 4; t++) {
+    const atual = await lerArquivo(ARQ_PUSH);
+    const d = atual ? JSON.parse(atual.texto) : { versao: 1, assinaturas: [] };
+    d.assinaturas = (d.assinaturas || []).filter((a) => a.endpoint !== nova.endpoint);
+    d.assinaturas.push(nova);
+    const ok = await gravarArquivo(ARQ_PUSH, new TextEncoder().encode(JSON.stringify(d, null, 2)),
+      atual ? atual.sha : null, "aviso das 5h ligado (iPhone)");
+    if (ok) {
+      localStorage.setItem(K_PUSH, "1");
+      status("🔔 Pronto! Amanhã às 5h chega o aviso.");
+      renderBomdia();
+      return;
+    }
+  }
+  throw new Error("Não consegui gravar o aviso no GitHub. Tenta de novo.");
+}
+
 function renderBomdia() {
   const box = $("bomdia-conteudo");
   box.replaceChildren();
+  blocoAviso(box);
   if (!bomdia) {
     box.appendChild(el("p", "nota", "Ainda não tem bom dia do agente. Ele roda todo dia às 5h no PC."));
     return;
@@ -707,6 +760,15 @@ function iniciar() {
   for (const [k, r] of SECOES) { const o = el("option", "", r); o.value = k; sel.appendChild(o); }
   for (const [k, r] of REFEICOES) { const o = el("option", "", r); o.value = k; $("r-tipo").appendChild(o); }
   for (const [k, r] of ATIVIDADES) { const o = el("option", "", r); o.value = k; $("t-atividade").appendChild(o); }
+
+  // aviso das 5h: service worker só pra notificação; toque no aviso com o app aberto -> aba Bom dia
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.addEventListener("message", (e) => {
+      if (e.data && e.data.abrir === "bomdia") { trocarAba("bomdia"); if (token) executar(carregar); }
+    });
+  }
+  if (location.hash === "#bomdia") history.replaceState(null, "", location.pathname + location.search);
 
   // abas
   $("aba-backlog").addEventListener("click", () => trocarAba("backlog"));
