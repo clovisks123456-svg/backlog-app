@@ -40,6 +40,13 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .item .prazo.hoje { color: var(--laranja); font-weight: 600; }
 .item .detalhe { font-size: 14px; color: var(--fraco); margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
 .item .acoes { display: flex; gap: 8px; margin-top: 10px; }
+.bd-card { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 4px 14px 12px; }
+.bd-titulo { font-weight: 700; font-size: 16px; margin: 14px 0 4px; }
+.bd-item { font-size: 15px; margin: 4px 0 4px 2px; line-height: 1.35; }
+.bd-p { font-size: 15px; margin: 4px 0; line-height: 1.4; }
+.bd-aviso { color: var(--laranja); font-size: 14px; font-weight: 600; }
+.bd-bruto { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--fraco);
+  background: var(--card); border-radius: 10px; padding: 10px; }
 .secao-btn { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px 0; }
 .desfazer { position: fixed; left: 12px; right: 12px; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 5;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #334155;

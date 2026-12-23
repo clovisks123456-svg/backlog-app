@@ -20,6 +20,7 @@ const SECOES = [
 // Diário (alimentação + treino + prints do Fitness): arquivo separado no mesmo repo privado.
 const ARQ_DIARIO = "diario.json";
 const ARQ_LEITURAS = "leituras.json"; // escrito SÓ pelo PC (Claude): análise de cada foto/print
+const ARQ_BOMDIA = "bomdia.json";     // escrito SÓ pelo agente das 5h no PC
 const PASTA_PRINTS = "prints";
 const REFEICOES = [
   ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
@@ -40,7 +41,9 @@ let sha = null;        // versão do arquivo no GitHub
 let diario = null;     // último diário lido
 let shaDiario = null;
 let leituras = {};     // id do registro -> análise do Claude (só leitura aqui)
-let aba = localStorage.getItem(K_ABA) === "diario" ? "diario" : "backlog";
+let bomdia = null;     // bomdia.json do agente das 5h (só leitura aqui)
+let bomdiaBruto = false;
+let aba = ["diario", "bomdia"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
@@ -120,7 +123,7 @@ async function abrirToken(pin) {
 function apagarCofre() {
   localStorage.removeItem(K_COFRE);
   localStorage.removeItem(K_TENT);
-  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {};
+  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
 }
 
 // ---------- GitHub ----------
@@ -176,6 +179,11 @@ async function lerDiario() {
   const d = JSON.parse(a.texto);
   d.registros = d.registros || [];
   return { d, sha: a.sha };
+}
+// Bom dia do agente das 5h (escrito SÓ pelo PC): resumo + bom dia bruto.
+async function lerBomdia() {
+  const a = await lerArquivo(ARQ_BOMDIA);
+  return a ? JSON.parse(a.texto) : null;
 }
 async function lerLeituras() {
   const a = await lerArquivo(ARQ_LEITURAS);
@@ -557,13 +565,44 @@ function renderDiario() {
     box.appendChild(cardRegistro(r));
   }
 }
+// Texto simples do agente: "## " = título, "- " = item, resto = parágrafo. Tudo via textContent.
+function renderBomdia() {
+  const box = $("bomdia-conteudo");
+  box.replaceChildren();
+  if (!bomdia) {
+    box.appendChild(el("p", "nota", "Ainda não tem bom dia do agente. Ele roda todo dia às 5h no PC."));
+    return;
+  }
+  const g = bomdia.gerado_em || "";
+  const quando = g.slice(0, 10) === hojeISO() ? `hoje às ${g.slice(11, 16)}` : `${fmtData(g.slice(0, 10))} às ${g.slice(11, 16)}`;
+  box.appendChild(el("p", "nota", `🤖 Gerado ${quando}` + (bomdia.fotos_lidas ? ` · leu ${bomdia.fotos_lidas} foto(s)` : "")));
+  if (g.slice(0, 10) !== hojeISO()) box.appendChild(el("p", "bd-aviso", "⚠️ Esse bom dia não é de hoje: o agente não rodou (PC desligado?)."));
+  if (bomdia.erro) box.appendChild(el("p", "bd-aviso", "⚠️ O agente teve problema: " + bomdia.erro));
+  const card = el("div", "bd-card");
+  for (const linha of String(bomdia.resumo || "").split("\n")) {
+    const t = linha.trim();
+    if (!t) continue;
+    if (t.startsWith("## ")) card.appendChild(el("div", "bd-titulo", t.slice(3)));
+    else if (t.startsWith("- ")) card.appendChild(el("div", "bd-item", "• " + t.slice(2)));
+    else card.appendChild(el("p", "bd-p", t));
+  }
+  if (card.childNodes.length) box.appendChild(card);
+  if (bomdia.bruto) {
+    const b = el("button", "feitos-toggle", `${bomdiaBruto ? "▾" : "▸"} dados completos do bom dia`);
+    b.addEventListener("click", () => { bomdiaBruto = !bomdiaBruto; renderBomdia(); });
+    box.appendChild(b);
+    if (bomdiaBruto) box.appendChild(el("pre", "bd-bruto", bomdia.bruto));
+  }
+}
 function trocarAba(nova) {
   aba = nova;
   localStorage.setItem(K_ABA, nova);
   $("view-backlog").hidden = nova !== "backlog";
   $("view-diario").hidden = nova !== "diario";
+  $("view-bomdia").hidden = nova !== "bomdia";
   $("aba-backlog").classList.toggle("ativa", nova === "backlog");
   $("aba-diario").classList.toggle("ativa", nova === "diario");
+  $("aba-bomdia").classList.toggle("ativa", nova === "bomdia");
   $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
 }
 function abrirRefeicao(reg) {
@@ -601,12 +640,15 @@ async function executar(acao) {
 }
 async function carregar() {
   status("Carregando…");
-  const [r, rd, lt] = await Promise.all([lerGitHub(), lerDiario().catch(() => null), lerLeituras().catch(() => null)]);
+  const [r, rd, lt, bd] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
+    lerLeituras().catch(() => null), lerBomdia().catch(() => null)]);
   dados = r.d; sha = r.sha;
   if (rd) { diario = rd.d; shaDiario = rd.sha; }
   if (lt) leituras = lt;
+  bomdia = bd;
   render();
   renderDiario();
+  renderBomdia();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
 
@@ -652,8 +694,9 @@ async function salvarConfig() {
   status("");
 }
 function trancar() {
-  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {};
+  token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
   $("lista").replaceChildren();
+  $("bomdia-conteudo").replaceChildren();
   $("diario-lista").replaceChildren();
   $("diario-resumo").replaceChildren();
   mostrar("tela-pin");
@@ -668,6 +711,7 @@ function iniciar() {
   // abas
   $("aba-backlog").addEventListener("click", () => trocarAba("backlog"));
   $("aba-diario").addEventListener("click", () => trocarAba("diario"));
+  $("aba-bomdia").addEventListener("click", () => trocarAba("bomdia"));
 
   // diário
   $("btn-refeicao").addEventListener("click", abrirRefeicao);
