@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261223g">
+<link rel="stylesheet" href="app.css?v=20261223h">
 <title>Backlog</title>
 </head>
 <body>
@@ -59,7 +59,11 @@
       <button id="aba-bomdia" class="aba">☀️ Bom dia</button>
       <button id="aba-backlog" class="aba">📋 Backlog</button>
       <button id="aba-diario" class="aba">💪 Diário</button>
+      <button id="aba-vendas" class="aba">📊 Vendas</button>
     </nav>
+    <div id="view-vendas" hidden>
+      <div id="vendas-conteudo"></div>
+    </div>
     <div id="view-bomdia" hidden>
       <div id="bomdia-conteudo"></div>
     </div>
@@ -91,7 +95,9 @@
   <label>Tarefa<input id="f-texto" type="text"></label>
   <label>Detalhe<textarea id="f-detalhe" rows="3"></textarea></label>
   <label>Seção<select id="f-secao"></select></label>
-  <label>Prazo<input id="f-prazo" type="date"></label>
+  <label>Prazo / dia<input id="f-prazo" type="date"></label>
+  <label>Hora (opcional, pra agenda)<input id="f-hora" type="time"></label>
+  <label class="check-linha"><input id="f-repete" type="checkbox"> Repete todo mês (contas)</label>
   <div class="botoes">
     <button id="f-cancelar">Cancelar</button>
     <button id="f-salvar" class="primario">Salvar</button>
@@ -103,6 +109,7 @@
   <h2>🎤 Despejar</h2>
   <p class="nota">Toque no microfone do teclado e fale tudo de uma vez, do jeito que vier. No bom dia o Claude separa em tarefas, com seção e prazo. (Nada do Projeto Aurora aqui.)</p>
   <textarea id="d-texto" rows="7" placeholder="ex.: amanhã ligar pro Marcos da NF, sexta pagar o fulano, ver grade do Olympikus 42..."></textarea>
+  <label><span>📷 Ou uma foto (papel, boleto, anotação, print). Opcional</span><input id="d-foto" type="file" accept="image/*"></label>
   <div class="botoes">
     <button id="d-cancelar">Cancelar</button>
     <button id="d-salvar" class="primario">Despejar</button>
@@ -148,6 +155,6 @@
 </dialog>
 
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261223g"></script>
+<script src="app.js?v=20261223h"></script>
 </body>
 </html>

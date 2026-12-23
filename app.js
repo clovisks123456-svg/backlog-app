@@ -12,7 +12,9 @@ const CONFIG = {
 };
 const SECOES = [
   ["entrada", "📥 Caixa de entrada"],  // despejos por voz; o Claude organiza no bom dia
+  ["agenda", "📅 Agenda"],              // compromisso com dia e hora; depois do dia some sozinho
   ["agora", "🔥 Agora"],
+  ["contas", "💸 Contas a pagar"],      // só lembrete: pegar o boleto e pagar
   ["so_voce", "👤 Só você pode fazer"],
   ["cadastro", "📦 Cadastro"],
   ["futuro", "🗓️ Mais pra frente"],
@@ -27,6 +29,9 @@ const PASTA_PRINTS = "prints";
 const ARQ_PUSH = "push.json";
 const VAPID_PUB = "BF6wTTRgc0XALZ-xo1KC_OsTh5_SgZCTqi_3QnkC-nL701qipc7fKh0hRQda1XcgiN9Fo5klNYFNzvc0WFF6pLA";
 const K_PUSH = "bk_push_ok";
+// Escritos pelo PC a cada 15 min (agente/atualizar.py). O app só LÊ vendas.json; em aprovacoes.json só muda o status.
+const ARQ_VENDAS = "vendas.json", ARQ_APROV = "aprovacoes.json";
+const ARQ_SEMANA = "semana.json"; // resumo da semana, domingo 19h30 (agente no PC)
 const REFEICOES = [
   ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
   ["jantar", "🌙 Jantar"], ["beliscada", "🍫 Beliscada"], ["bebida", "🍺 Bebida"],
@@ -48,8 +53,11 @@ let shaDiario = null;
 let leituras = {};     // id do registro -> análise do Claude (só leitura aqui)
 let bomdia = null;     // bomdia.json do agente das 5h (só leitura aqui)
 let bomdiaBruto = false;
+let vendas = null;     // vendas.json (só leitura)
+let semana = null, semanaAberta = null; // semana.json (só leitura); null = automático
+let aprov = null, shaAprov = null; // aprovacoes.json
 let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
-  : ["diario", "bomdia"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
+  : ["diario", "bomdia", "vendas"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
@@ -201,6 +209,7 @@ function apagarCofre() {
   localStorage.removeItem(K_TENT);
   localStorage.removeItem(K_FACE);
   localStorage.removeItem(K_FACE_NAO);
+  vendas = null; aprov = null; shaAprov = null; semana = null;
   token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
 }
 
@@ -298,10 +307,19 @@ function opAdicionar(secao, texto, detalhe, prazo, extra = {}) {
   };
   return mudar((d) => { d.itens.push(item); }, `+ ${item.texto.slice(0, 50)}`);
 }
-function opDespejar(texto) {
+// Despejo: texto e/ou foto (papel, boleto, print). A foto vai pra despejos/ e o Claude lê no bom dia.
+async function opDespejar(texto, foto) {
   const hora = agoraISO().slice(11, 16);
-  return opAdicionar("entrada", texto, "", null, { despejo: true, criado_as: hora })
-    .then(() => status("Despejado ✓ No bom dia o Claude organiza."));
+  const extra = { despejo: true, criado_as: hora };
+  if (foto) {
+    status("Enviando a foto…");
+    const bytes = await comprimirImagem(foto, 1600); // maior que a do diário: tem texto pra ler
+    const nome = `despejos/${hojeISO()}_${hora.replace(":", "")}_${novoId()}.jpg`;
+    if (!(await gravarArquivo(nome, bytes, null, "despejo (iPhone): foto"))) throw new Error("Não consegui enviar a foto. Tente de novo.");
+    extra.arquivo = nome;
+  }
+  await opAdicionar("entrada", texto || "📷 (despejo por foto)", "", null, extra);
+  status("Despejado ✓ No bom dia o Claude organiza.");
 }
 function opMarcar(id, feito) {
   const proxId = novoId();
@@ -317,7 +335,7 @@ function opMarcar(id, feito) {
       if (feito) {
         if (!d.itens.some((i) => i.texto === item.texto && i.prazo === prox)) {
           d.itens.push({ id: proxId, secao: item.secao, texto: item.texto, detalhe: item.detalhe, prazo: prox,
-            feito: false, criado_em: hojeISO(), feito_em: null, repete: "mensal" });
+            feito: false, criado_em: hojeISO(), feito_em: null, repete: "mensal", ...(item.hora ? { hora: item.hora } : {}) });
         }
       } else {
         d.itens = d.itens.filter((i) => !(i !== item && i.texto === item.texto && i.prazo === prox && !i.feito));
@@ -325,13 +343,15 @@ function opMarcar(id, feito) {
     }
   }, `${feito ? "feito" : "reaberto"} - ${nome.slice(0, 50)}`);
 }
-function opEditar(id, texto, detalhe, prazo, secao) {
+function opEditar(id, texto, detalhe, prazo, secao, hora = "", repete = "") {
   return mudar((d) => {
     const item = achar(d, id);
     if (!item) return;
     if (texto.trim()) item.texto = texto.trim();
     item.detalhe = detalhe.trim();
     item.prazo = prazo || null;
+    if (hora) item.hora = hora; else delete item.hora;
+    if (repete && item.prazo) item.repete = repete; else delete item.repete;
     if (SECOES.some(([k]) => k === secao)) item.secao = secao;
   }, `edita - ${texto.slice(0, 50)}`);
 }
@@ -369,9 +389,9 @@ function opExcluirRegistro(id) {
     .then(() => (reg && reg.arquivo ? apagarArquivo(reg.arquivo, "diário (iPhone): apaga print") : null));
 }
 // Print do Fitness: reduz pra JPEG ~1080px de largura (lê bem e fica leve) e sobe pra prints/.
-async function comprimirImagem(arquivo) {
+async function comprimirImagem(arquivo, largura = 1080) {
   const bmp = await createImageBitmap(arquivo);
-  const esc = Math.min(1, 1080 / bmp.width);
+  const esc = Math.min(1, largura / bmp.width);
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
@@ -437,9 +457,10 @@ function cardItem(item) {
   if (item.prazo && !item.feito) {
     const h = hojeISO();
     const cls = item.prazo < h ? "prazo vencido" : item.prazo === h ? "prazo hoje" : "prazo";
-    txt.appendChild(el("div", cls, (item.prazo < h ? "venceu " : item.prazo === h ? "hoje " : "") + fmtData(item.prazo) + (item.repete ? " · mensal" : "")));
+    txt.appendChild(el("div", cls, (item.prazo < h ? "venceu " : item.prazo === h ? "hoje " : "") + fmtData(item.prazo)
+      + (item.hora ? ` às ${item.hora}` : "") + (item.repete ? " · mensal" : "")));
   } else if (item.despejo && !item.feito) {
-    txt.appendChild(el("div", "prazo", `despejo ${fmtData(item.criado_em)} ${item.criado_as || ""} · aguardando o Claude`));
+    txt.appendChild(el("div", "prazo", `despejo ${fmtData(item.criado_em)} ${item.criado_as || ""}${item.arquivo ? " · 📷 com foto" : ""} · aguardando o Claude`));
   } else if (item.feito && item.feito_em) {
     txt.appendChild(el("div", "prazo", "feito " + fmtData(item.feito_em)));
   }
@@ -474,8 +495,10 @@ function render() {
   for (const chave of ordem) {
     const itens = dados.itens.filter((i) => i.secao === chave);
     const limite = hojeISO(DIAS_VISIVEIS);
-    const todosPend = itens.filter((i) => !i.feito).sort((a, b) =>
-      (a.prazo ? 0 : 1) - (b.prazo ? 0 : 1) || (a.prazo || "").localeCompare(b.prazo || ""));
+    const todosPend = itens.filter((i) => !i.feito)
+      .filter((i) => !(chave === "agenda" && i.prazo && i.prazo < hojeISO() && !i.repete)) // compromisso que passou
+      .sort((a, b) => (a.prazo ? 0 : 1) - (b.prazo ? 0 : 1) || (a.prazo || "").localeCompare(b.prazo || "")
+        || (a.hora || "").localeCompare(b.hora || ""));
     const pend = todosPend.filter((i) => !i.prazo || i.prazo <= limite);
     const futuros = todosPend.filter((i) => i.prazo && i.prazo > limite);
     // feitos não aparecem mais (pedido 23/12); desfazer fica na barra logo depois de marcar
@@ -793,6 +816,8 @@ function renderBomdia() {
   const box = $("bomdia-conteudo");
   box.replaceChildren();
   blocoAviso(box);
+  blocoAprovacoes(box);
+  blocoSemana(box);
   if (!bomdia) {
     box.appendChild(el("p", "nota", "Ainda não tem bom dia do agente. Ele roda todo dia às 5h no PC."));
     return;
@@ -818,15 +843,170 @@ function renderBomdia() {
     if (bomdiaBruto) box.appendChild(el("pre", "bd-bruto", bomdia.bruto));
   }
 }
+// ---------- aprovar com um toque ----------
+async function lerAprov() {
+  const a = await lerArquivo(ARQ_APROV);
+  return a ? { d: JSON.parse(a.texto), sha: a.sha } : { d: { versao: 1, itens: [] }, sha: null };
+}
+async function opDecidir(id, aprovado) {
+  for (let t = 0; t < 4; t++) {
+    const { d, sha: s } = await lerAprov();
+    const it = (d.itens || []).find((x) => x.id === id);
+    if (!it) throw new Error("Esse pedido não existe mais. Toque em ⟳.");
+    if (it.status !== "pendente") { aprov = d; shaAprov = s; renderBomdia(); status("Já tinha sido decidido."); return; }
+    it.status = aprovado ? "aprovado" : "recusado";
+    it.decidido_em = agoraISO();
+    const novo = await gravarArquivo(ARQ_APROV, new TextEncoder().encode(JSON.stringify(d, null, 1)), s,
+      `aprovação (iPhone): ${aprovado ? "OK" : "não"} - ${it.texto.slice(0, 50)}`);
+    if (novo) {
+      aprov = d; shaAprov = novo; renderBomdia();
+      status(aprovado ? "✅ Aprovado. O PC faz em até 15 min e te avisa." : "❌ Ok, não faço.");
+      return;
+    }
+  }
+  throw new Error("Não consegui salvar (conflito). Toque em ⟳ e tente de novo.");
+}
+function blocoAprovacoes(box) {
+  const itens = (aprov && aprov.itens) || [];
+  const pend = itens.filter((i) => i.status === "pendente");
+  const ontem = new Date(Date.now() - 36 * 3600000).toISOString().slice(0, 16);
+  const recentes = itens.filter((i) => i.status !== "pendente" && (i.executado_em || i.decidido_em || i.criado_em || "") >= ontem)
+    .slice(-4).reverse();
+  if (!pend.length && !recentes.length) return;
+  box.appendChild(el("div", "secao", `✋ Precisa do seu OK (${pend.length})`));
+  for (const i of pend) {
+    const c = el("div", "aprov-card");
+    c.appendChild(el("div", "aprov-txt", i.texto));
+    if (i.detalhe) c.appendChild(el("div", "nota", i.detalhe));
+    const b = el("div", "botoes");
+    const nao = el("button", "", "❌ Não");
+    nao.addEventListener("click", () => executar(() => opDecidir(i.id, false)));
+    const sim = el("button", "primario", "✅ Pode fazer");
+    sim.addEventListener("click", () => {
+      if (confirm(`Confirmar: ${i.texto}?`)) executar(() => opDecidir(i.id, true));
+    });
+    b.append(nao, sim);
+    c.appendChild(b);
+    box.appendChild(c);
+  }
+  const ROT = { aprovado: "⏳ aprovado, o PC vai fazer", feito: "✅ feito", erro: "⚠️ não deu", recusado: "❌ você recusou", vencido: "⌛ venceu (48h)" };
+  for (const i of recentes) {
+    box.appendChild(el("div", "aprov-feito", `${ROT[i.status] || i.status}: ${i.texto}` + (i.resultado ? ` · ${i.resultado}` : "")));
+  }
+}
+
+// texto do agente -> cartão (mesmo formato do bom dia: "## " título, "- " item)
+function cartaoTexto(texto) {
+  const card = el("div", "bd-card");
+  for (const linha of String(texto || "").split("\n")) {
+    const t = linha.trim();
+    if (!t) continue;
+    if (t.startsWith("## ")) card.appendChild(el("div", "bd-titulo", t.slice(3)));
+    else if (t.startsWith("- ")) card.appendChild(el("div", "bd-item", "• " + t.slice(2)));
+    else card.appendChild(el("p", "bd-p", t));
+  }
+  return card;
+}
+function blocoSemana(box) {
+  if (!semana || !semana.resumo) return;
+  const g = (semana.gerado_em || "").slice(0, 10);
+  if (!g || diasEntre(g, hojeISO()) > 2) return;  // mostra domingo, segunda e terça
+  const dow = new Date().getDay();
+  const aberto = semanaAberta === null ? dow === 0 || dow === 1 : semanaAberta;
+  const b = el("button", "secao secao-btn", `${aberto ? "▾" : "▸"} 📅 Resumo da semana (${fmtData(g)})`);
+  b.addEventListener("click", () => { semanaAberta = !aberto; renderBomdia(); });
+  box.appendChild(b);
+  if (aberto) box.appendChild(cartaoTexto(semana.resumo));
+}
+
+// ---------- aba vendas (só leitura) ----------
+const fmtR = (n) => "R$ " + Number(n || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtR0 = (n) => "R$ " + Math.round(Number(n || 0)).toLocaleString("pt-BR");
+function cartaoNum(rot, val, sub, cls = "") {
+  const c = el("div", "placar-item" + (cls ? " " + cls : ""));
+  c.append(el("div", "placar-n venda-n", val), el("div", "placar-rot", rot));
+  if (sub) c.appendChild(el("div", "venda-sub", sub));
+  return c;
+}
+function pct(a, b) { return b ? Math.round((a / b - 1) * 100) : null; }
+function renderVendas() {
+  const box = $("vendas-conteudo");
+  box.replaceChildren();
+  if (!vendas) { box.appendChild(el("p", "nota", "Ainda sem dados. O PC atualiza a cada 15 minutos, das 6h às 23h.")); return; }
+  const v = vendas, g = v.gerado_em || "";
+  const velho = Date.now() - new Date(g).getTime() > 2 * 3600000;
+  box.appendChild(el("p", velho ? "bd-aviso" : "nota", `${velho ? "⚠️ " : "🔄 "}${v.canal} · atualizado ${g.slice(0, 10) === hojeISO() ? "hoje" : fmtData(g.slice(0, 10))} às ${g.slice(11, 16)}` + (velho ? " (PC desligado?)" : "")));
+
+  box.appendChild(el("div", "secao", "📅 Hoje"));
+  const gh = el("div", "placar");
+  const ticket = v.hoje.pedidos ? v.hoje.total / v.hoje.pedidos : 0;
+  gh.append(cartaoNum("vendido hoje", fmtR0(v.hoje.total), `ontem ${fmtR0(v.ontem.total)}`),
+    cartaoNum("pedidos", String(v.hoje.pedidos), `ontem ${v.ontem.pedidos}`),
+    cartaoNum("ticket médio", ticket ? fmtR0(ticket) : "—", v.hoje.cancelados ? `${v.hoje.cancelados} cancelado(s)` : ""));
+  box.appendChild(gh);
+
+  const m = v.mes, ma = v.mes_anterior;
+  const p = pct(m.total, ma.total_mesmo_periodo);
+  const proj = m.dias ? (m.total / m.dias) * new Date(Number(m.mes.slice(0, 4)), Number(m.mes.slice(5, 7)), 0).getDate() : 0;
+  box.appendChild(el("div", "secao", `📆 Mês (${m.mes.slice(5, 7)}/${m.mes.slice(0, 4)}, até dia ${m.dias})`));
+  const gm = el("div", "placar");
+  gm.append(cartaoNum("no mês", fmtR0(m.total), `${m.pedidos} pedidos`),
+    cartaoNum("vs mês passado", p === null ? "—" : `${p > 0 ? "+" : ""}${p}%`, `mesmo período: ${fmtR0(ma.total_mesmo_periodo)}`, p === null ? "" : p >= 0 ? "bom" : "ruim"),
+    cartaoNum("ritmo pro mês", fmtR0(proj), `mês passado fechou ${fmtR0(ma.total)}`));
+  box.appendChild(gm);
+
+  // barras por dia do mês
+  const dias = Object.entries(m.por_dia || {});
+  if (dias.length) {
+    const max = Math.max(...dias.map(([, x]) => x));
+    const graf = el("div", "graf-mes");
+    const ultimo = new Date(Number(m.mes.slice(0, 4)), Number(m.mes.slice(5, 7)), 0).getDate();
+    for (let d = 1; d <= ultimo; d++) {
+      const iso = `${m.mes}-${String(d).padStart(2, "0")}`;
+      const val = (m.por_dia || {})[iso] || 0;
+      const col = el("div", "gm-col" + (iso === hojeISO() ? " hoje" : "") + (iso > hojeISO() ? " futuro" : ""));
+      const barra = el("div", "gm-barra");
+      barra.style.height = `${max ? Math.max(val ? 3 : 0, Math.round((val / max) * 100)) : 0}%`;
+      col.title = `${d}: ${fmtR0(val)}`;
+      col.appendChild(barra);
+      graf.appendChild(col);
+    }
+    box.appendChild(el("div", "nota", "Vendas por dia do mês (dia de hoje em destaque)"));
+    box.appendChild(graf);
+  }
+
+  if ((v.top || []).length) {
+    box.appendChild(el("div", "secao", "🏆 Mais vendidos do mês"));
+    for (const [n, t] of v.top.entries()) {
+      const c = el("div", "venda-linha");
+      c.append(el("span", "venda-pos", `${n + 1}º`), el("span", "venda-tit", `${t.sku} · ${t.titulo}`), el("span", "venda-val", `${t.qtd} un`));
+      box.appendChild(c);
+    }
+  }
+  if ((v.ultimas || []).length) {
+    box.appendChild(el("div", "secao", "🧾 Últimas vendas (ontem e hoje)"));
+    for (const u of v.ultimas) {
+      const c = el("div", "venda-linha" + (u.status === "cancelled" ? " cancelada" : ""));
+      const quando = (u.quando.slice(0, 10) === hojeISO() ? "" : "ontem ") + u.quando.slice(11, 16);
+      c.append(el("span", "venda-pos", quando), el("span", "venda-tit", `${u.sku || "?"} · ${u.titulo}`),
+        el("span", "venda-val", u.status === "cancelled" ? "cancelada" : fmtR0(u.valor)));
+      box.appendChild(c);
+    }
+  }
+  box.appendChild(el("p", "nota", "Só o Mercado Livre por enquanto. Pra mexer em preço/promoção: pelo PC ou pelo chat do Claude."));
+}
+
 function trocarAba(nova) {
   aba = nova;
   localStorage.setItem(K_ABA, nova);
   $("view-backlog").hidden = nova !== "backlog";
   $("view-diario").hidden = nova !== "diario";
   $("view-bomdia").hidden = nova !== "bomdia";
+  $("view-vendas").hidden = nova !== "vendas";
   $("aba-backlog").classList.toggle("ativa", nova === "backlog");
   $("aba-diario").classList.toggle("ativa", nova === "diario");
   $("aba-bomdia").classList.toggle("ativa", nova === "bomdia");
+  $("aba-vendas").classList.toggle("ativa", nova === "vendas");
   $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
 }
 function abrirRefeicao(reg) {
@@ -856,6 +1036,8 @@ function abrirDialogo(item) {
   $("f-detalhe").value = item ? item.detalhe || "" : "";
   $("f-secao").value = item ? item.secao : "agora";
   $("f-prazo").value = item && item.prazo ? item.prazo : "";
+  $("f-hora").value = item && item.hora ? item.hora : "";
+  $("f-repete").checked = !!(item && item.repete === "mensal");
   $("dlg-item").showModal();
 }
 async function executar(acao) {
@@ -864,15 +1046,21 @@ async function executar(acao) {
 }
 async function carregar() {
   status("Carregando…");
-  const [r, rd, lt, bd] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
-    lerLeituras().catch(() => null), lerBomdia().catch(() => null)]);
+  const lerJson = (c) => lerArquivo(c).then((a) => (a ? JSON.parse(a.texto) : null));
+  const [r, rd, lt, bd, vd, ap, sm] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
+    lerLeituras().catch(() => null), lerBomdia().catch(() => null), lerJson(ARQ_VENDAS).catch(() => null),
+    lerAprov().catch(() => null), lerJson(ARQ_SEMANA).catch(() => null)]);
   dados = r.d; sha = r.sha;
   if (rd) { diario = rd.d; shaDiario = rd.sha; }
   if (lt) leituras = lt;
   bomdia = bd;
+  vendas = vd;
+  if (ap) { aprov = ap.d; shaAprov = ap.sha; }
+  semana = sm;
   render();
   renderDiario();
   renderBomdia();
+  renderVendas();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
 
@@ -922,6 +1110,8 @@ async function salvarConfig() {
 }
 function trancar() {
   token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
+  vendas = null; aprov = null; shaAprov = null; semana = null;
+  $("vendas-conteudo").replaceChildren();
   $("lista").replaceChildren();
   $("bomdia-conteudo").replaceChildren();
   $("diario-lista").replaceChildren();
@@ -948,6 +1138,7 @@ function iniciar() {
   $("aba-backlog").addEventListener("click", () => trocarAba("backlog"));
   $("aba-diario").addEventListener("click", () => trocarAba("diario"));
   $("aba-bomdia").addEventListener("click", () => trocarAba("bomdia"));
+  $("aba-vendas").addEventListener("click", () => trocarAba("vendas"));
 
   // diário
   $("btn-refeicao").addEventListener("click", abrirRefeicao);
@@ -997,22 +1188,27 @@ function iniciar() {
   $("btn-novo").addEventListener("click", () => abrirDialogo(null));
   $("btn-despejar").addEventListener("click", () => {
     $("d-texto").value = "";
+    $("d-foto").value = "";
     $("dlg-despejo").showModal();
     $("d-texto").focus();
   });
   $("d-cancelar").addEventListener("click", () => $("dlg-despejo").close());
   $("d-salvar").addEventListener("click", () => {
     const t = $("d-texto").value.trim();
-    if (!t) { $("d-texto").focus(); return; }
+    const foto = $("d-foto").files[0] || null;
+    if (!t && !foto) { $("d-texto").focus(); return; }  // precisa de texto OU foto
     $("dlg-despejo").close();
-    executar(() => opDespejar(t));
+    executar(() => opDespejar(t, foto));
   });
   $("f-cancelar").addEventListener("click", () => $("dlg-item").close());
   $("f-salvar").addEventListener("click", () => {
     const texto = $("f-texto").value, detalhe = $("f-detalhe").value, secao = $("f-secao").value, prazo = $("f-prazo").value;
     if (!texto.trim()) { $("f-texto").focus(); return; }
+    const hora = $("f-hora").value, repete = $("f-repete").checked && prazo ? "mensal" : "";
     $("dlg-item").close();
-    executar(() => editandoId ? opEditar(editandoId, texto, detalhe, prazo, secao) : opAdicionar(secao, texto, detalhe, prazo));
+    const extra = { ...(hora ? { hora } : {}), ...(repete ? { repete } : {}) };
+    executar(() => editandoId ? opEditar(editandoId, texto, detalhe, prazo, secao, hora, repete)
+      : opAdicionar(secao, texto, detalhe, prazo, extra));
   });
 
   // segurança: em segundo plano por muito tempo, tira a chave da memória

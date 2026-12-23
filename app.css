@@ -40,6 +40,25 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .item .prazo.hoje { color: var(--laranja); font-weight: 600; }
 .item .detalhe { font-size: 14px; color: var(--fraco); margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
 .item .acoes { display: flex; gap: 8px; margin-top: 10px; }
+.aprov-card { background: var(--card); border: 1px solid var(--laranja); border-radius: 12px; padding: 10px 14px; margin: 6px 0; }
+.aprov-txt { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+.aprov-feito { font-size: 13px; color: var(--fraco); margin: 4px 2px; }
+.venda-n { font-size: 20px; }
+.venda-sub { font-size: 11px; color: var(--fraco); margin-top: 2px; }
+.placar-item.bom .venda-n { color: var(--verde); }
+.placar-item.ruim .venda-n { color: var(--vermelho); }
+.graf-mes { display: flex; align-items: flex-end; gap: 2px; height: 90px; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 8px; margin: 4px 0 8px; }
+.gm-col { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.gm-barra { width: 100%; background: var(--azul); border-radius: 2px 2px 0 0; }
+.gm-col.hoje .gm-barra { background: var(--laranja); }
+.gm-col.futuro { opacity: .3; }
+.venda-linha { display: flex; gap: 8px; align-items: baseline; font-size: 14px; padding: 6px 2px; border-bottom: 1px solid var(--borda); }
+.venda-linha.cancelada { opacity: .55; text-decoration: line-through; }
+.venda-pos { color: var(--fraco); min-width: 44px; font-size: 12px; }
+.venda-tit { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.venda-val { font-weight: 600; white-space: nowrap; }
+.check-linha { display: flex; align-items: center; gap: 8px; }
+.check-linha input { width: auto; margin: 0; }
 .seq-card { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
 .seq-n { font-size: 26px; font-weight: 800; color: var(--laranja); white-space: nowrap; }
 .seq-txt { font-size: 15px; }
