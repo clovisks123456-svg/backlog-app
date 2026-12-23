@@ -48,6 +48,8 @@ let editandoReg = null; // registro do diário sendo editado (null = novo)
 const abertos = new Set();   // itens expandidos
 const feitosAbertos = new Set();
 const futurosAbertos = new Set();
+const K_FECHADAS = "bk_secoes_fechadas"; // seções recolhidas (toque no título), lembra entre aberturas
+const secoesFechadas = new Set((() => { try { return JSON.parse(localStorage.getItem(K_FECHADAS)) || []; } catch { return []; } })());
 const DIAS_VISIVEIS = 7; // prazo mais longe que isso fica escondido em "mais pra frente"
 
 const $ = (id) => document.getElementById(id);
@@ -339,7 +341,11 @@ function cardItem(item) {
   const linha = el("div", "linha");
   const chk = el("button", "check", item.feito ? "✓" : "");
   chk.setAttribute("aria-label", item.feito ? "Reabrir" : "Marcar como feito");
-  chk.addEventListener("click", (ev) => { ev.stopPropagation(); executar(() => opMarcar(item.id, !item.feito)); });
+  chk.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const marcando = !item.feito;
+    executar(() => opMarcar(item.id, marcando).then(() => { if (marcando) mostrarDesfazer(item); }));
+  });
   const txt = el("div", "txt");
   txt.appendChild(el("div", "", item.texto));
   if (item.prazo && !item.feito) {
@@ -386,9 +392,17 @@ function render() {
       (a.prazo ? 0 : 1) - (b.prazo ? 0 : 1) || (a.prazo || "").localeCompare(b.prazo || ""));
     const pend = todosPend.filter((i) => !i.prazo || i.prazo <= limite);
     const futuros = todosPend.filter((i) => i.prazo && i.prazo > limite);
-    const feitos = itens.filter((i) => i.feito).sort((a, b) => (b.feito_em || "").localeCompare(a.feito_em || ""));
-    if (!todosPend.length && !feitos.length) continue;
-    lista.appendChild(el("div", "secao", `${rotulos[chave] || chave} (${pend.length})`));
+    // feitos não aparecem mais (pedido 23/12); desfazer fica na barra logo depois de marcar
+    if (!todosPend.length) continue;
+    const fechada = secoesFechadas.has(chave);
+    const cab = el("button", "secao secao-btn", `${fechada ? "▸" : "▾"} ${rotulos[chave] || chave} (${pend.length})`);
+    cab.addEventListener("click", () => {
+      fechada ? secoesFechadas.delete(chave) : secoesFechadas.add(chave);
+      localStorage.setItem(K_FECHADAS, JSON.stringify([...secoesFechadas]));
+      render();
+    });
+    lista.appendChild(cab);
+    if (fechada) continue;
     for (const i of pend) lista.appendChild(cardItem(i));
     if (futuros.length) {
       const aberto = futurosAbertos.has(chave);
@@ -398,14 +412,20 @@ function render() {
       lista.appendChild(t);
       if (aberto) for (const i of futuros) lista.appendChild(cardItem(i));
     }
-    if (feitos.length) {
-      const aberto = feitosAbertos.has(chave);
-      const t = el("button", "feitos-toggle", `${aberto ? "▾" : "▸"} ${feitos.length} feito(s)`);
-      t.addEventListener("click", () => { aberto ? feitosAbertos.delete(chave) : feitosAbertos.add(chave); render(); });
-      lista.appendChild(t);
-      if (aberto) for (const i of feitos.slice(0, 15)) lista.appendChild(cardItem(i));
-    }
   }
+}
+// barra "✓ Feito · Desfazer" por alguns segundos depois de marcar (os feitos não aparecem na lista)
+let timerDesfazer = null;
+function mostrarDesfazer(item) {
+  const bar = $("desfazer");
+  bar.replaceChildren();
+  bar.appendChild(el("span", "", "✓ Feito: " + item.texto.slice(0, 40)));
+  const b = el("button", "", "Desfazer");
+  b.addEventListener("click", () => { bar.hidden = true; executar(() => opMarcar(item.id, false)); });
+  bar.appendChild(b);
+  bar.hidden = false;
+  clearTimeout(timerDesfazer);
+  timerDesfazer = setTimeout(() => { bar.hidden = true; }, 8000);
 }
 function segundaDaSemana(iso) {
   const [a, m, d] = iso.split("-").map(Number);

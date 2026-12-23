@@ -40,6 +40,11 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .item .prazo.hoje { color: var(--laranja); font-weight: 600; }
 .item .detalhe { font-size: 14px; color: var(--fraco); margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
 .item .acoes { display: flex; gap: 8px; margin-top: 10px; }
+.secao-btn { display: block; width: 100%; text-align: left; background: none; border: none; padding: 6px 0; }
+.desfazer { position: fixed; left: 12px; right: 12px; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 5;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #334155;
+  border-radius: 12px; padding: 8px 8px 8px 14px; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+.desfazer button { background: var(--azul); border-color: var(--azul); color: #fff; font-weight: 600; flex: none; }
 .feitos-toggle { font-size: 13px; color: var(--fraco); background: none; border: none; padding: 4px 0; }
 .flutuante { position: fixed; right: 20px; bottom: calc(env(safe-area-inset-bottom) + 20px); width: 58px; height: 58px;
   border-radius: 50%; background: var(--azul); border: none; color: #fff; font-size: 32px; line-height: 1;
