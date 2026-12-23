@@ -40,6 +40,16 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .item .prazo.hoje { color: var(--laranja); font-weight: 600; }
 .item .detalhe { font-size: 14px; color: var(--fraco); margin-top: 8px; white-space: pre-wrap; word-break: break-word; }
 .item .acoes { display: flex; gap: 8px; margin-top: 10px; }
+.seq-card { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
+.seq-n { font-size: 26px; font-weight: 800; color: var(--laranja); white-space: nowrap; }
+.seq-txt { font-size: 15px; }
+.peso-card { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 10px 14px; margin: 6px 0 10px; }
+.peso-atual { font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+.peso-graf { width: 100%; height: auto; margin-top: 8px; display: block; }
+.peso-meta { stroke: var(--verde); stroke-width: 1; stroke-dasharray: 4 4; opacity: .7; }
+.peso-linha { fill: none; stroke: var(--azul); stroke-width: 2.5; stroke-linejoin: round; }
+.peso-ponto { fill: var(--azul); }
+.peso-eixo { fill: var(--fraco); font-size: 10px; }
 .face-btn { display: block; width: 100%; margin: 0 0 18px; font-size: 18px; padding: 14px; }
 .oferta-face { background: var(--card); border: 1px solid var(--azul); border-radius: 12px; padding: 12px 14px; margin: 0 0 12px; font-size: 15px; }
 .oferta-face .botoes { margin-top: 10px; }

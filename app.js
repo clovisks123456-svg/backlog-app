@@ -535,6 +535,7 @@ function cardRegistro(r) {
   let titulo;
   if (r.tipo === "refeicao") titulo = nomes[r.refeicao] || "🍽️ Refeição";
   else if (r.tipo === "treino") titulo = nomes[r.atividade] || "💪 Treino";
+  else if (r.tipo === "peso") titulo = `⚖️ Peso: ${fmtKg(Number(r.kg))} kg`;
   else titulo = "📷 Print do Fitness";
   const topo = el("div", "reg-topo");
   topo.append(el("span", "reg-titulo", titulo), el("span", "prazo", r.hora || ""));
@@ -552,7 +553,9 @@ function cardRegistro(r) {
     const bEd = el("button", "", "Editar");
     bEd.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      r.tipo === "refeicao" ? abrirRefeicao(r) : abrirTreino(r.atividade, r);
+      if (r.tipo === "refeicao") abrirRefeicao(r);
+      else if (r.tipo === "peso") abrirPeso(r);
+      else abrirTreino(r.atividade, r);
     });
     const bEx = el("button", "perigo", "Excluir");
     bEx.addEventListener("click", (ev) => {
@@ -568,6 +571,100 @@ function cardRegistro(r) {
   });
   return card;
 }
+// ---------- sequência da academia ----------
+// Folga de até 2 dias seguidos não quebra a sequência (fim de semana, descanso). 3 dias parado zera.
+const FOLGA_MAX = 2;
+function diasEntre(a, b) {
+  const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number);
+  return Math.round((new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 86400000);
+}
+function sequencias(regs) {
+  const dias = [...new Set(regs.filter((r) => r.tipo === "treino" && r.atividade === "academia").map((r) => r.data))].sort();
+  let atual = 0, recorde = 0, ant = null;
+  for (const d of dias) {
+    atual = ant && diasEntre(ant, d) <= FOLGA_MAX + 1 ? atual + 1 : 1;
+    recorde = Math.max(recorde, atual);
+    ant = d;
+  }
+  if (!ant || diasEntre(ant, hojeISO()) > FOLGA_MAX + 1) atual = 0; // parou há mais de 2 dias
+  const mes = hojeISO().slice(0, 7);
+  return { atual, recorde, noMes: dias.filter((d) => d.startsWith(mes)).length, ultimo: ant };
+}
+function blocoSequencia(box, regs) {
+  const s = sequencias(regs);
+  if (!s.recorde) return;
+  const c = el("div", "seq-card");
+  c.appendChild(el("div", "seq-n", s.atual ? `🔥 ${s.atual}` : "🔥 0"));
+  const t = el("div", "seq-txt");
+  t.appendChild(el("div", "", s.atual ? `treino${s.atual > 1 ? "s" : ""} de academia seguido${s.atual > 1 ? "s" : ""}` : "sequência zerada: bora voltar hoje?"));
+  t.appendChild(el("div", "nota", `recorde ${s.recorde} · ${s.noMes} no mês · folga de até ${FOLGA_MAX} dias não quebra`));
+  c.appendChild(t);
+  box.appendChild(c);
+}
+
+// ---------- peso ----------
+const PESO_INICIAL = 108, METAS_PESO = [100, 95];
+function pesosPorDia(regs) {  // último peso de cada dia
+  const m = new Map();
+  for (const r of regs.filter((r) => r.tipo === "peso" && Number(r.kg) > 0)
+    .sort((a, b) => (a.data + (a.hora || "")).localeCompare(b.data + (b.hora || "")))) m.set(r.data, Number(r.kg));
+  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+const fmtKg = (n) => n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+function svg(tag, attrs, texto) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+function blocoPeso(box, regs) {
+  const pts = pesosPorDia(regs);
+  box.appendChild(el("div", "secao", "⚖️ Peso (meta 1: 100 kg · meta 2: 95 kg)"));
+  if (!pts.length) {
+    box.appendChild(el("p", "nota", "Nenhum peso anotado ainda. Toque em ⚖️ Peso: em jejum, de manhã, sempre na mesma balança."));
+    return;
+  }
+  const atual = pts[pts.length - 1][1];
+  const semanaAtras = pts.filter(([d]) => diasEntre(d, hojeISO()) >= 7).pop();
+  const proxMeta = METAS_PESO.find((m) => atual > m);
+  const linhas = [`Agora: ${fmtKg(atual)} kg (${atual <= PESO_INICIAL ? "−" : "+"}${fmtKg(Math.abs(PESO_INICIAL - atual))} desde os ${PESO_INICIAL})`];
+  if (semanaAtras) {
+    const dif = atual - semanaAtras[1];
+    linhas.push(`Na última semana: ${dif <= 0 ? "−" : "+"}${fmtKg(Math.abs(dif))} kg`);
+  }
+  linhas.push(proxMeta ? `Faltam ${fmtKg(atual - proxMeta)} kg pros ${proxMeta}` : "🏆 Meta 2 batida!");
+  const c = el("div", "peso-card");
+  c.appendChild(el("div", "peso-atual", linhas[0]));
+  for (const l of linhas.slice(1)) c.appendChild(el("div", "nota", l));
+
+  // gráfico de linha (SVG): eixo x = dias desde o 1º peso, eixo y entre 94 e o maior peso
+  const W = 340, H = 160, P = { e: 30, d: 8, t: 10, b: 20 };
+  const ini = pts[0][0], fim = hojeISO(), span = Math.max(7, diasEntre(ini, fim));
+  const yMax = Math.ceil(Math.max(PESO_INICIAL, ...pts.map((p) => p[1])) + 1), yMin = Math.floor(Math.min(METAS_PESO[1], ...pts.map((p) => p[1])) - 1);
+  const x = (d) => P.e + (diasEntre(ini, d) / span) * (W - P.e - P.d);
+  const y = (kg) => P.t + ((yMax - kg) / (yMax - yMin)) * (H - P.t - P.b);
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "peso-graf", role: "img", "aria-label": "gráfico do peso" });
+  for (const m of METAS_PESO) {
+    g.appendChild(svg("line", { x1: P.e, x2: W - P.d, y1: y(m), y2: y(m), class: "peso-meta" }));
+    g.appendChild(svg("text", { x: P.e - 4, y: y(m) + 4, "text-anchor": "end", class: "peso-eixo" }, String(m)));
+  }
+  g.appendChild(svg("text", { x: P.e - 4, y: y(yMax) + 8, "text-anchor": "end", class: "peso-eixo" }, String(yMax)));
+  g.appendChild(svg("text", { x: P.e, y: H - 4, class: "peso-eixo" }, fmtData(ini).slice(0, 5)));
+  g.appendChild(svg("text", { x: W - P.d, y: H - 4, "text-anchor": "end", class: "peso-eixo" }, "hoje"));
+  if (pts.length > 1) g.appendChild(svg("polyline", { points: pts.map(([d, kg]) => `${x(d).toFixed(1)},${y(kg).toFixed(1)}`).join(" "), class: "peso-linha" }));
+  for (const [d, kg] of pts) g.appendChild(svg("circle", { cx: x(d).toFixed(1), cy: y(kg).toFixed(1), r: 3, class: "peso-ponto" }));
+  c.appendChild(g);
+  box.appendChild(c);
+}
+function abrirPeso(reg) {
+  editandoReg = reg && reg.id ? reg : null;
+  $("p-data").value = editandoReg ? editandoReg.data : hojeISO();
+  const ult = diario ? pesosPorDia(diario.registros).pop() : null;
+  $("p-kg").value = editandoReg ? String(editandoReg.kg).replace(".", ",") : "";
+  $("p-kg").placeholder = ult ? `último: ${fmtKg(ult[1])}` : "ex.: 107,4";
+  $("dlg-peso").showModal();
+}
+
 function renderDiario() {
   const box = $("diario-lista"), resumo = $("diario-resumo");
   box.replaceChildren(); resumo.replaceChildren();
@@ -628,6 +725,8 @@ function renderDiario() {
   }
   resumo.appendChild(el("div", "secao", "📈 Minutos de treino por dia (embaixo: cal ativas)"));
   resumo.appendChild(graf);
+  blocoSequencia(resumo, regs);
+  blocoPeso(resumo, regs);
 
   const limite = new Date(); limite.setDate(limite.getDate() - 14);
   const lim = `${limite.getFullYear()}-${String(limite.getMonth() + 1).padStart(2, "0")}-${String(limite.getDate()).padStart(2, "0")}`;
@@ -864,6 +963,16 @@ function iniciar() {
     const campos = { tipo: "refeicao", refeicao: $("r-tipo").value, data: $("r-data").value || hojeISO(), texto: t };
     $("dlg-refeicao").close();
     executar(() => ed ? opEditarRegistro(ed.id, campos, foto) : opRegistrarComFoto(campos, foto, `refeição ${campos.refeicao}`));
+  });
+  $("btn-peso").addEventListener("click", () => abrirPeso(null));
+  $("p-cancelar").addEventListener("click", () => $("dlg-peso").close());
+  $("p-salvar").addEventListener("click", () => {
+    const kg = Number($("p-kg").value.replace(",", ".").trim());
+    if (!(kg >= 30 && kg <= 250)) { $("p-kg").focus(); return; }  // digitou errado
+    const ed = editandoReg;
+    const campos = { tipo: "peso", data: $("p-data").value || hojeISO(), kg: Math.round(kg * 10) / 10 };
+    $("dlg-peso").close();
+    executar(() => ed ? opEditarRegistro(ed.id, campos, null) : opRegistrar(campos, `peso ${campos.kg}`));
   });
   $("t-cancelar").addEventListener("click", () => $("dlg-treino").close());
   $("t-salvar").addEventListener("click", () => {

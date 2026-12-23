@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261223f">
+<link rel="stylesheet" href="app.css?v=20261223g">
 <title>Backlog</title>
 </head>
 <body>
@@ -72,6 +72,7 @@
         <button id="btn-academia">🏋️ Academia</button>
         <button id="btn-tenis">🎾 Tênis</button>
         <button id="btn-outro-treino">💪 Outro</button>
+        <button id="btn-peso">⚖️ Peso</button>
       </div>
       <div id="diario-resumo"></div>
       <div id="diario-lista"></div>
@@ -121,6 +122,18 @@
   </div>
 </dialog>
 
+<!-- diário: peso -->
+<dialog id="dlg-peso">
+  <h2>⚖️ Peso</h2>
+  <p class="nota">De manhã, em jejum, depois do banheiro e sempre na mesma balança: assim dá pra comparar.</p>
+  <label>Dia<input id="p-data" type="date"></label>
+  <label>Peso (kg)<input id="p-kg" type="text" inputmode="decimal" autocomplete="off"></label>
+  <div class="botoes">
+    <button id="p-cancelar">Cancelar</button>
+    <button id="p-salvar" class="primario">Salvar</button>
+  </div>
+</dialog>
+
 <!-- diário: treino -->
 <dialog id="dlg-treino">
   <h2>💪 Treino</h2>
@@ -135,6 +148,6 @@
 </dialog>
 
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261223f"></script>
+<script src="app.js?v=20261223g"></script>
 </body>
 </html>
