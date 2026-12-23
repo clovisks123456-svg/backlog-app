@@ -15,7 +15,6 @@ const SECOES = [
   ["agora", "🔥 Agora"],
   ["so_voce", "👤 Só você pode fazer"],
   ["cadastro", "📦 Cadastro"],
-  ["pos_black", "📅 Depois da Black"],
   ["futuro", "🗓️ Mais pra frente"],
 ];
 // Diário (alimentação + treino + prints do Fitness): arquivo separado no mesmo repo privado.
@@ -45,14 +44,18 @@ let aba = localStorage.getItem(K_ABA) === "diario" ? "diario" : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
+let editandoReg = null; // registro do diário sendo editado (null = novo)
 const abertos = new Set();   // itens expandidos
 const feitosAbertos = new Set();
+const futurosAbertos = new Set();
+const DIAS_VISIVEIS = 7; // prazo mais longe que isso fica escondido em "mais pra frente"
 
 const $ = (id) => document.getElementById(id);
 
 // ---------- util ----------
-function hojeISO() {
+function hojeISO(somarDias = 0) {
   const d = new Date();
+  d.setDate(d.getDate() + somarDias);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 function agoraISO() {  // hora local, igual ao backlog.py
@@ -297,6 +300,20 @@ async function enviarFoto(arquivo, data) {
   if (!ok) throw new Error("Não consegui enviar a foto. Tente de novo.");
   return nome;
 }
+// Editar: troca os campos; foto nova substitui a antiga (a antiga é apagada depois de salvar).
+async function opEditarRegistro(id, campos, foto) {
+  const antigo = diario && diario.registros.find((r) => r.id === id);
+  if (foto) campos.arquivo = await enviarFoto(foto, campos.data);
+  if (campos.texto !== undefined) campos.texto = String(campos.texto).trim();
+  await mudarDiario((d) => {
+    const r = d.registros.find((x) => x.id === id);
+    if (!r) throw new Error("Esse registro não existe mais. Toque em ⟳.");
+    Object.assign(r, campos);
+  }, "edita registro");
+  if (foto && antigo && antigo.arquivo && antigo.arquivo !== campos.arquivo) {
+    await apagarArquivo(antigo.arquivo, "diário (iPhone): troca foto");
+  }
+}
 async function opRegistrarComFoto(campos, foto, mensagem) {
   if (foto) campos.arquivo = await enviarFoto(foto, campos.data);
   return opRegistrar(campos, mensagem);
@@ -364,12 +381,23 @@ function render() {
   for (const i of dados.itens) if (!ordem.includes(i.secao)) ordem.push(i.secao);
   for (const chave of ordem) {
     const itens = dados.itens.filter((i) => i.secao === chave);
-    const pend = itens.filter((i) => !i.feito).sort((a, b) =>
+    const limite = hojeISO(DIAS_VISIVEIS);
+    const todosPend = itens.filter((i) => !i.feito).sort((a, b) =>
       (a.prazo ? 0 : 1) - (b.prazo ? 0 : 1) || (a.prazo || "").localeCompare(b.prazo || ""));
+    const pend = todosPend.filter((i) => !i.prazo || i.prazo <= limite);
+    const futuros = todosPend.filter((i) => i.prazo && i.prazo > limite);
     const feitos = itens.filter((i) => i.feito).sort((a, b) => (b.feito_em || "").localeCompare(a.feito_em || ""));
-    if (!pend.length && !feitos.length) continue;
+    if (!todosPend.length && !feitos.length) continue;
     lista.appendChild(el("div", "secao", `${rotulos[chave] || chave} (${pend.length})`));
     for (const i of pend) lista.appendChild(cardItem(i));
+    if (futuros.length) {
+      const aberto = futurosAbertos.has(chave);
+      const t = el("button", "feitos-toggle",
+        `${aberto ? "▾" : "▸"} ${futuros.length} mais pra frente (próximo ${fmtData(futuros[0].prazo)})`);
+      t.addEventListener("click", () => { aberto ? futurosAbertos.delete(chave) : futurosAbertos.add(chave); render(); });
+      lista.appendChild(t);
+      if (aberto) for (const i of futuros) lista.appendChild(cardItem(i));
+    }
     if (feitos.length) {
       const aberto = feitosAbertos.has(chave);
       const t = el("button", "feitos-toggle", `${aberto ? "▾" : "▸"} ${feitos.length} feito(s)`);
@@ -415,12 +443,17 @@ function cardRegistro(r) {
   }
   if (regAbertos.has(r.id)) {
     const acoes = el("div", "acoes");
+    const bEd = el("button", "", "Editar");
+    bEd.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      r.tipo === "refeicao" ? abrirRefeicao(r) : abrirTreino(r.atividade, r);
+    });
     const bEx = el("button", "perigo", "Excluir");
     bEx.addEventListener("click", (ev) => {
       ev.stopPropagation();
       if (confirm(`Excluir "${titulo}" de ${rotuloDia(r.data)}?`)) executar(() => opExcluirRegistro(r.id));
     });
-    acoes.appendChild(bEx);
+    acoes.append(bEd, bEx);
     card.appendChild(acoes);
   }
   card.addEventListener("click", () => {
@@ -456,7 +489,39 @@ function renderDiario() {
     grade.appendChild(c);
   }
   resumo.appendChild(grade);
-  resumo.appendChild(el("p", "nota", "* dos treinos com print do Fitness que o Claude já leu."));
+  resumo.appendChild(el("p", "nota", "* dos treinos que o Claude já leu (sem print: tempo anotado e calorias pela média)."));
+
+  // gráfico: minutos de treino por dia da semana (seg..dom), barra proporcional
+  const dias = [];
+  const [sa, sm, sd] = seg.split("-").map(Number);
+  for (let k = 0; k < 7; k++) {
+    const dt = new Date(sa, sm - 1, sd + k);
+    const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    let min = 0, cal = 0, n = 0;
+    for (const r of semana) {
+      if (r.tipo !== "treino" || r.data !== iso) continue;
+      n++;
+      const lt = leituras[r.id];
+      if (lt) { min += Number(lt.minutos) || 0; cal += Number(lt.cal_ativas) || 0; }
+    }
+    dias.push({ iso, rot: ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"][k], min, cal, n });
+  }
+  const maxMin = Math.max(60, ...dias.map((x) => x.min));
+  const graf = el("div", "grafico");
+  for (const x of dias) {
+    const col = el("div", "graf-col" + (x.iso === hojeISO() ? " hoje" : ""));
+    col.appendChild(el("div", "graf-val", x.min ? `${x.min}′` : x.n ? "✓" : ""));
+    const barra = el("div", "graf-barra");
+    barra.style.height = `${Math.round((x.min / maxMin) * 100)}%`;
+    const trilho = el("div", "graf-trilho");
+    trilho.appendChild(barra);
+    col.appendChild(trilho);
+    col.appendChild(el("div", "graf-cal", x.cal ? `${x.cal}` : ""));
+    col.appendChild(el("div", "graf-rot", x.rot));
+    graf.appendChild(col);
+  }
+  resumo.appendChild(el("div", "secao", "📈 Minutos de treino por dia (embaixo: cal ativas)"));
+  resumo.appendChild(graf);
 
   const limite = new Date(); limite.setDate(limite.getDate() - 14);
   const lim = `${limite.getFullYear()}-${String(limite.getMonth() + 1).padStart(2, "0")}-${String(limite.getDate()).padStart(2, "0")}`;
@@ -481,18 +546,24 @@ function trocarAba(nova) {
   $("aba-diario").classList.toggle("ativa", nova === "diario");
   $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
 }
-function abrirRefeicao() {
-  $("r-tipo").value = refeicaoPadrao();
-  $("r-data").value = hojeISO();
-  $("r-texto").value = "";
+function abrirRefeicao(reg) {
+  editandoReg = reg && reg.id ? reg : null;
+  $("r-tipo").value = editandoReg ? editandoReg.refeicao : refeicaoPadrao();
+  $("r-data").value = editandoReg ? editandoReg.data : hojeISO();
+  $("r-texto").value = editandoReg ? editandoReg.texto || "" : "";
   $("r-foto").value = "";
+  $("r-foto-rot").textContent = editandoReg && editandoReg.arquivo
+    ? "📷 Trocar a foto (já tem uma; deixe vazio pra manter)" : "📷 Foto do prato (opcional)";
   $("dlg-refeicao").showModal();
 }
-function abrirTreino(atividade) {
+function abrirTreino(atividade, reg) {
+  editandoReg = reg && reg.id ? reg : null;
   $("t-atividade").value = atividade || "outro";
-  $("t-data").value = hojeISO();
-  $("t-texto").value = "";
+  $("t-data").value = editandoReg ? editandoReg.data : hojeISO();
+  $("t-texto").value = editandoReg ? editandoReg.texto || "" : "";
   $("t-foto").value = "";
+  $("t-foto-rot").textContent = editandoReg && editandoReg.arquivo
+    ? "📷 Trocar o print (já tem um; deixe vazio pra manter)" : "📷 Print do Fitness (opcional)";
   $("dlg-treino").showModal();
 }
 function abrirDialogo(item) {
@@ -587,17 +658,19 @@ function iniciar() {
   $("r-salvar").addEventListener("click", () => {
     const t = $("r-texto").value.trim();
     const foto = $("r-foto").files[0] || null;
-    if (!t && !foto) { $("r-texto").focus(); return; } // precisa de texto OU foto
+    const ed = editandoReg;
+    if (!t && !foto && !(ed && ed.arquivo)) { $("r-texto").focus(); return; } // precisa de texto OU foto
     const campos = { tipo: "refeicao", refeicao: $("r-tipo").value, data: $("r-data").value || hojeISO(), texto: t };
     $("dlg-refeicao").close();
-    executar(() => opRegistrarComFoto(campos, foto, `refeição ${campos.refeicao}`));
+    executar(() => ed ? opEditarRegistro(ed.id, campos, foto) : opRegistrarComFoto(campos, foto, `refeição ${campos.refeicao}`));
   });
   $("t-cancelar").addEventListener("click", () => $("dlg-treino").close());
   $("t-salvar").addEventListener("click", () => {
+    const ed = editandoReg;
     const foto = $("t-foto").files[0] || null;
     const campos = { tipo: "treino", atividade: $("t-atividade").value, data: $("t-data").value || hojeISO(), texto: $("t-texto").value };
     $("dlg-treino").close();
-    executar(() => opRegistrarComFoto(campos, foto, `treino ${campos.atividade}`));
+    executar(() => ed ? opEditarRegistro(ed.id, campos, foto) : opRegistrarComFoto(campos, foto, `treino ${campos.atividade}`));
   });
 
   $("btn-salvar-config").addEventListener("click", () => executar(salvarConfig));
