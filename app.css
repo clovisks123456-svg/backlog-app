@@ -96,7 +96,7 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 
 /* abas */
 .abas { display: flex; gap: 6px; background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 4px; }
-.aba { flex: 1; border: none; background: none; color: var(--fraco); font-weight: 600; padding: 8px; }
+.aba { flex: 1 1 0; min-width: 0; border: none; background: none; color: var(--fraco); font-weight: 600; padding: 8px 1px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aba.ativa { background: var(--azul); color: #fff; }
 [hidden] { display: none !important; }
 
@@ -128,3 +128,15 @@ dialog { background: var(--card); color: var(--texto); border: 1px solid var(--b
 dialog::backdrop { background: rgba(0,0,0,.6); }
 dialog label { margin-bottom: 10px; }
 .botoes { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+/* finanças */
+.fin-cat { padding: 6px 2px; }
+.fin-cat-topo { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 3px; }
+.fin-cat-val { font-weight: 700; }
+.fin-trilho { height: 8px; background: var(--card); border: 1px solid var(--borda); border-radius: 5px; overflow: hidden; }
+.fin-barra { height: 100%; background: var(--azul); }
+.fin-cat.alerta .fin-barra { background: var(--vermelho); }
+.fin-cat.alerta .fin-cat-val { color: var(--vermelho); }
+button.fin-linha { width: 100%; text-align: left; background: none; border: none; border-bottom: 1px solid var(--borda); border-radius: 0; color: var(--texto); }
+.fin-pos { color: var(--verde); }
+#view-fin { display: flex; flex-direction: column; gap: 8px; }
+#view-fin[hidden] { display: none; }

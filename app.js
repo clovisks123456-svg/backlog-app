@@ -32,6 +32,21 @@ const K_PUSH = "bk_push_ok";
 // Escritos pelo PC a cada 15 min (agente/atualizar.py). O app só LÊ vendas.json; em aprovacoes.json só muda o status.
 const ARQ_VENDAS = "vendas.json", ARQ_APROV = "aprovacoes.json";
 const ARQ_SEMANA = "semana.json"; // resumo da semana, domingo 19h30 (agente no PC)
+// Finanças: financas.json (app grava) + financas_resumo.json (PC grava, faturas do cartão).
+const ARQ_FIN = "financas.json", ARQ_FIN_RESUMO = "financas_resumo.json";
+// Teto do cartão, valor e nome da meta: NÃO ficam no código (repo público). Vêm do financas_resumo.json (privado).
+const cfgFin = () => (finResumo && finResumo.config) || {};
+const tetoCartao = () => Number(cfgFin().teto_cartao) || 0;
+const metaValor = () => Number(cfgFin().meta_valor) || 0;
+const metaNome = () => String(cfgFin().meta_nome || "Meta");
+const FORMAS = [["dinheiro", "💵 Dinheiro"], ["pix", "🏦 Pix/débito"], ["cartao", "💳 Cartão"]];
+const CATEGORIAS = [
+  ["comer_fora", "🍽️ Comer fora / delivery"], ["mercado", "🛒 Mercado"], ["diarista", "🧹 Diarista"],
+  ["carro", "🚗 Carro / combustível"], ["casa", "🏠 Casa / contas"], ["saude", "💊 Saúde / farmácia"],
+  ["cuidados", "✂️ Cabelo / cuidados"], ["academia", "💪 Academia / esporte"], ["assinaturas", "📺 Assinaturas"],
+  ["presentes", "🎁 Presentes"], ["lazer", "🎉 Lazer / viagem"], ["compras", "📦 Compras"], ["pet", "🐾 Pet"],
+  ["loja", "🏪 Loja (não é meu)"], ["outros", "❓ Outros"],
+];
 const REFEICOES = [
   ["cafe", "☕ Café da manhã"], ["almoco", "🍽️ Almoço"], ["lanche", "🥪 Lanche"],
   ["jantar", "🌙 Jantar"], ["beliscada", "🍫 Beliscada"], ["bebida", "🍺 Bebida"],
@@ -56,8 +71,9 @@ let bomdiaBruto = false;
 let vendas = null;     // vendas.json (só leitura)
 let semana = null, semanaAberta = null; // semana.json (só leitura); null = automático
 let aprov = null, shaAprov = null; // aprovacoes.json
+let fin = null, finResumo = null;  // financas.json / financas_resumo.json
 let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
-  : ["diario", "bomdia", "vendas"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
+  : ["diario", "bomdia", "vendas", "fin"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
@@ -996,6 +1012,191 @@ function renderVendas() {
   box.appendChild(el("p", "nota", "Só o Mercado Livre por enquanto. Pra mexer em preço/promoção: pelo PC ou pelo chat do Claude."));
 }
 
+// ---------- finanças ----------
+// financas.json: lançamentos que ELE faz no app (dinheiro, pix, cartão) + contagens de saldo.
+// financas_resumo.json: escrito SÓ pelo PC (faturas do cartão lidas do PDF): só leitura aqui.
+async function lerFin() {
+  const a = await lerArquivo(ARQ_FIN);
+  if (!a) return { d: { versao: 1, lancamentos: [] }, sha: null };
+  const d = JSON.parse(a.texto);
+  d.lancamentos = d.lancamentos || [];
+  return { d, sha: a.sha };
+}
+async function mudarFin(fn, mensagem) {
+  status("Salvando…");
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    const atual = await lerFin();
+    fn(atual.d);
+    atual.d.atualizado_em = agoraISO();
+    const bytes = new TextEncoder().encode(JSON.stringify(atual.d, null, 2));
+    const novoSha = await gravarArquivo(ARQ_FIN, bytes, atual.sha, `finanças (iPhone): ${mensagem}`);
+    if (novoSha) {
+      fin = atual.d;
+      renderFin();
+      status("Salvo ✓");
+      setTimeout(() => status(""), 1500);
+      return;
+    }
+  }
+  throw new Error("Não consegui salvar (conflito). Toque em ⟳ e tente de novo.");
+}
+// "13,90" / "1.234,50" / "13.90" / "150" -> número. Vírgula manda; ponto só é decimal se tiver 1-2 casas depois.
+function lerValor(txt) {
+  let s = String(txt || "").replace(/[R$\s]/g, "");
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (!/^\d+\.\d{1,2}$/.test(s)) s = s.replace(/\./g, "");
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+}
+const rotulo = (lista, k) => (lista.find(([x]) => x === k) || [k, k])[1];
+// Saldo de um "pote" (dinheiro em casa ou a meta): última contagem + o que entrou/saiu depois dela.
+function saldoPote(lanc, pote) {
+  const ord = [...lanc].sort((a, b) => (a.data + (a.hora || "")).localeCompare(b.data + (b.hora || "")));
+  let saldo = null;
+  for (const l of ord) {
+    if (l.tipo === "contagem" && l.pote === pote) { saldo = l.valor; continue; }
+    if (saldo === null) continue;  // antes da 1ª contagem não dá pra saber
+    if (pote === "dinheiro") {
+      if (l.forma === "dinheiro" && l.tipo === "gasto") saldo -= l.valor;
+      if (l.forma === "dinheiro" && l.tipo === "entrada") saldo += l.valor;
+      if (l.forma === "dinheiro" && l.tipo === "guardar") saldo -= l.valor;
+    } else if (pote === "meta") {
+      if (l.tipo === "guardar") saldo += l.valor;
+      if (l.tipo === "tirar_meta") saldo -= l.valor;
+    }
+  }
+  return saldo;
+}
+function linhaBarra(box, rot, val, max, alerta) {
+  const c = el("div", "fin-cat" + (alerta ? " alerta" : ""));
+  const topo = el("div", "fin-cat-topo");
+  topo.append(el("span", "", rot), el("span", "fin-cat-val", fmtR0(val)));
+  const trilho = el("div", "fin-trilho"), barra = el("div", "fin-barra");
+  barra.style.width = `${max ? Math.min(100, Math.round((val / max) * 100)) : 0}%`;
+  trilho.appendChild(barra);
+  c.append(topo, trilho);
+  box.appendChild(c);
+}
+function renderFin() {
+  const box = $("fin-conteudo");
+  box.replaceChildren();
+  if (!fin) { box.appendChild(el("p", "nota", "Carregando…")); return; }
+  const lanc = fin.lancamentos, mes = hojeISO().slice(0, 7);
+  const r = finResumo;
+
+  // potes
+  const sd = saldoPote(lanc, "dinheiro"), sa = saldoPote(lanc, "meta");
+  const TETO = tetoCartao(), META = metaValor();
+  const gastosMes = lanc.filter((l) => l.tipo === "gasto" && l.data.slice(0, 7) === mes);
+  const totMes = gastosMes.reduce((s, l) => s + l.valor, 0);
+  const g = el("div", "placar");
+  g.append(cartaoNum("💵 dinheiro em casa", sd === null ? "—" : fmtR0(sd), sd === null ? "toque em 🔢 Contar" : ""),
+    cartaoNum(`🎯 ${metaNome()}`, sa === null ? "—" : fmtR0(sa), META ? `meta ${fmtR0(META)}` : ""),
+    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
+  box.appendChild(g);
+  if (sa !== null && META) linhaBarra(box, "🎯 Caminho da meta", sa, META, false);
+
+  // cartão (do PC)
+  if (r && r.proxima) {
+    box.appendChild(el("div", "secao", "💳 Cartão (lido das faturas pelo PC)"));
+    const p = r.proxima;
+    const acima = TETO && p.valor > TETO;
+    linhaBarra(box, `Fatura que vence ${fmtData(p.vencimento)}`, p.valor, TETO || p.valor, acima);
+    if (TETO) box.appendChild(el("p", acima ? "bd-aviso" : "nota",
+      acima ? `⚠️ ${fmtR0(p.valor - TETO)} acima do teto de ${fmtR0(TETO)}` : `teto ${fmtR0(TETO)}: sobram ${fmtR0(TETO - p.valor)}`));
+    if ((r.futuras || []).length) {
+      box.appendChild(el("p", "nota", "Próximas (o que já tem lançado, inclusive parcelas): " +
+        r.futuras.map((x) => `${x.mes.slice(5, 7)}/${x.mes.slice(2, 4)} ${fmtR0(x.valor)}`).join(" · ")));
+    }
+  }
+
+  // por categoria no mês (o que ele lançou)
+  if (gastosMes.length) {
+    box.appendChild(el("div", "secao", `📊 Lançado em ${mes.slice(5, 7)}/${mes.slice(0, 4)}, por categoria`));
+    const porCat = {};
+    for (const l of gastosMes) porCat[l.cat] = (porCat[l.cat] || 0) + l.valor;
+    const ord = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
+    for (const [k, v] of ord) linhaBarra(box, rotulo(CATEGORIAS, k), v, ord[0][1], false);
+    const formas = {};
+    for (const l of gastosMes) formas[l.forma] = (formas[l.forma] || 0) + l.valor;
+    box.appendChild(el("p", "nota", Object.entries(formas).map(([k, v]) => `${rotulo(FORMAS, k)} ${fmtR0(v)}`).join(" · ")));
+  }
+
+  // últimos lançamentos
+  box.appendChild(el("div", "secao", "🧾 Últimos lançamentos (toque pra editar)"));
+  const ult = [...lanc].sort((a, b) => (b.data + (b.hora || "")).localeCompare(a.data + (a.hora || ""))).slice(0, 30);
+  if (!ult.length) box.appendChild(el("p", "nota", "Nada ainda. Comece com 🔢 Contar: quanto tem em dinheiro em casa e no cofre."));
+  for (const l of ult) {
+    const c = el("button", "venda-linha fin-linha");
+    const desc = l.tipo === "contagem" ? `🔢 contagem: ${l.pote === "meta" ? "🎯 " + metaNome() : "💵 dinheiro"}`
+      : l.tipo === "guardar" ? `🎯 guardou (${metaNome()})`
+      : l.tipo === "tirar_meta" ? `🎯 tirou (${metaNome()})`
+      : l.tipo === "entrada" ? `➕ ${l.texto || "entrada"}`
+      : `${rotulo(CATEGORIAS, l.cat)}${l.texto ? " · " + l.texto : ""}`;
+    const sinal = l.tipo === "gasto" ? "−" : l.tipo === "contagem" ? "=" : "+";
+    c.append(el("span", "venda-pos", `${fmtData(l.data).slice(0, 5)} ${l.tipo === "gasto" || l.tipo === "entrada" ? rotulo(FORMAS, l.forma).split(" ")[0] : ""}`),
+      el("span", "venda-tit", desc), el("span", "venda-val" + (l.tipo === "gasto" ? "" : " fin-pos"), `${sinal} ${fmtR(l.valor)}`));
+    c.addEventListener("click", () => abrirFin(l.tipo, l));
+    box.appendChild(c);
+  }
+
+  // histórico das faturas (do PC)
+  if (r && (r.meses || []).length) {
+    box.appendChild(el("div", "secao", "📚 Faturas dos últimos meses"));
+    const max = Math.max(...r.meses.map((m) => m.total));
+    for (const m of [...r.meses].reverse()) linhaBarra(box, `${m.mes.slice(5, 7)}/${m.mes.slice(2, 4)}`, m.total, max, TETO && m.total > TETO);
+    if (r.medias) {
+      box.appendChild(el("div", "secao", "🍽️ Onde vai o cartão (média por mês)"));
+      const ord = Object.entries(r.medias).sort((a, b) => b[1] - a[1]);
+      for (const [k, v] of ord) linhaBarra(box, k, v, ord[0][1], false);
+    }
+    if (r.gerado_em) box.appendChild(el("p", "nota", `Faturas lidas pelo PC em ${fmtData(r.gerado_em.slice(0, 10))}. Mande o PDF da fatura nova pro Claude todo mês.`));
+  }
+}
+let finTipo = "gasto", editandoFin = null;
+const TITULOS_FIN = { gasto: "➖ Gasto", entrada: "➕ Entrada", guardar: "🎯 Guardar", tirar_meta: "🎯 Tirar da meta", contagem: "🔢 Contar o que tem" };
+function abrirFin(tipo, l) {
+  finTipo = tipo; editandoFin = l || null;
+  $("fin-titulo").textContent = (l ? "Editar · " : "") + TITULOS_FIN[tipo];
+  $("fin-valor").value = l ? String(l.valor).replace(".", ",") : "";
+  $("fin-data").value = l ? l.data : hojeISO();
+  $("fin-texto").value = l ? l.texto || "" : "";
+  $("fin-forma").value = l && l.forma ? l.forma : tipo === "entrada" || tipo === "guardar" ? "dinheiro" : "dinheiro";
+  $("fin-cat").value = l && l.cat ? l.cat : "comer_fora";
+  $("fin-pote").value = l && l.pote ? l.pote : "dinheiro";
+  $("fin-l-forma").hidden = !["gasto", "entrada", "guardar"].includes(tipo);
+  $("fin-l-cat").hidden = tipo !== "gasto";
+  $("fin-l-pote").hidden = tipo !== "contagem";
+  $("fin-l-texto").hidden = tipo === "contagem";
+  $("fin-dica").textContent = tipo === "contagem" ? "Conte o dinheiro e digite o total. O app passa a calcular o saldo a partir daqui (entrada em dinheiro soma, gasto em dinheiro tira)."
+    : tipo === "guardar" ? `De onde saiu o dinheiro guardado (${metaNome()}).`
+    : tipo === "entrada" ? "ex.: retirada, transferência, alguém pagou a parte dele." : "";
+  $("fin-excluir").hidden = !l;
+  $("dlg-fin").showModal();
+  if (!l) $("fin-valor").focus();
+}
+function salvarFin() {
+  const valor = lerValor($("fin-valor").value);
+  if (!(valor >= 0 && valor < 1e6) || (finTipo !== "contagem" && !valor)) { $("fin-valor").focus(); return; }
+  const campos = { tipo: finTipo, valor, data: $("fin-data").value || hojeISO() };
+  if (["gasto", "entrada", "guardar"].includes(finTipo)) campos.forma = $("fin-forma").value;
+  if (finTipo === "gasto") campos.cat = $("fin-cat").value;
+  if (finTipo === "contagem") campos.pote = $("fin-pote").value;
+  if (finTipo !== "contagem") campos.texto = $("fin-texto").value.trim();
+  const ed = editandoFin;
+  $("dlg-fin").close();
+  executar(() => mudarFin((d) => {
+    if (ed) {
+      const x = d.lancamentos.find((y) => y.id === ed.id);
+      if (!x) throw new Error("Esse lançamento não existe mais. Toque em ⟳.");
+      for (const k of ["forma", "cat", "pote", "texto"]) delete x[k];
+      Object.assign(x, campos);
+    } else {
+      d.lancamentos.push({ id: novoId(), hora: agoraISO().slice(11, 16), ...campos });
+    }
+  }, `${ed ? "edita" : "+"} ${finTipo} ${fmtR(valor)}`));
+}
+
 function trocarAba(nova) {
   aba = nova;
   localStorage.setItem(K_ABA, nova);
@@ -1003,10 +1204,12 @@ function trocarAba(nova) {
   $("view-diario").hidden = nova !== "diario";
   $("view-bomdia").hidden = nova !== "bomdia";
   $("view-vendas").hidden = nova !== "vendas";
+  $("view-fin").hidden = nova !== "fin";
   $("aba-backlog").classList.toggle("ativa", nova === "backlog");
   $("aba-diario").classList.toggle("ativa", nova === "diario");
   $("aba-bomdia").classList.toggle("ativa", nova === "bomdia");
   $("aba-vendas").classList.toggle("ativa", nova === "vendas");
+  $("aba-fin").classList.toggle("ativa", nova === "fin");
   $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
 }
 function abrirRefeicao(reg) {
@@ -1047,9 +1250,12 @@ async function executar(acao) {
 async function carregar() {
   status("Carregando…");
   const lerJson = (c) => lerArquivo(c).then((a) => (a ? JSON.parse(a.texto) : null));
-  const [r, rd, lt, bd, vd, ap, sm] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
+  const [r, rd, lt, bd, vd, ap, sm, fn, fr] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
     lerLeituras().catch(() => null), lerBomdia().catch(() => null), lerJson(ARQ_VENDAS).catch(() => null),
-    lerAprov().catch(() => null), lerJson(ARQ_SEMANA).catch(() => null)]);
+    lerAprov().catch(() => null), lerJson(ARQ_SEMANA).catch(() => null), lerFin().catch(() => null),
+    lerJson(ARQ_FIN_RESUMO).catch(() => null)]);
+  fin = fn ? fn.d : null;
+  finResumo = fr;
   dados = r.d; sha = r.sha;
   if (rd) { diario = rd.d; shaDiario = rd.sha; }
   if (lt) leituras = lt;
@@ -1061,6 +1267,7 @@ async function carregar() {
   renderDiario();
   renderBomdia();
   renderVendas();
+  renderFin();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
 
@@ -1110,8 +1317,9 @@ async function salvarConfig() {
 }
 function trancar() {
   token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
-  vendas = null; aprov = null; shaAprov = null; semana = null;
+  vendas = null; aprov = null; shaAprov = null; semana = null; fin = null; finResumo = null;
   $("vendas-conteudo").replaceChildren();
+  $("fin-conteudo").replaceChildren();
   $("lista").replaceChildren();
   $("bomdia-conteudo").replaceChildren();
   $("diario-lista").replaceChildren();
@@ -1139,6 +1347,23 @@ function iniciar() {
   $("aba-diario").addEventListener("click", () => trocarAba("diario"));
   $("aba-bomdia").addEventListener("click", () => trocarAba("bomdia"));
   $("aba-vendas").addEventListener("click", () => trocarAba("vendas"));
+  $("aba-fin").addEventListener("click", () => trocarAba("fin"));
+
+  // finanças
+  for (const [k, r] of FORMAS) { const o = el("option", "", r); o.value = k; $("fin-forma").appendChild(o); }
+  for (const [k, r] of CATEGORIAS) { const o = el("option", "", r); o.value = k; $("fin-cat").appendChild(o); }
+  $("btn-fin-gasto").addEventListener("click", () => abrirFin("gasto"));
+  $("btn-fin-entrada").addEventListener("click", () => abrirFin("entrada"));
+  $("btn-fin-guardar").addEventListener("click", () => abrirFin("guardar"));
+  $("btn-fin-contar").addEventListener("click", () => abrirFin("contagem"));
+  $("fin-cancelar").addEventListener("click", () => $("dlg-fin").close());
+  $("fin-salvar").addEventListener("click", salvarFin);
+  $("fin-excluir").addEventListener("click", () => {
+    const ed = editandoFin;
+    if (!ed || !confirm("Excluir este lançamento?")) return;
+    $("dlg-fin").close();
+    executar(() => mudarFin((d) => { d.lancamentos = d.lancamentos.filter((x) => x.id !== ed.id); }, "exclui lançamento"));
+  });
 
   // diário
   $("btn-refeicao").addEventListener("click", abrirRefeicao);

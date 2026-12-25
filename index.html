@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261223h">
+<link rel="stylesheet" href="app.css?v=20261225a">
 <title>Backlog</title>
 </head>
 <body>
@@ -60,7 +60,17 @@
       <button id="aba-backlog" class="aba">📋 Backlog</button>
       <button id="aba-diario" class="aba">💪 Diário</button>
       <button id="aba-vendas" class="aba">📊 Vendas</button>
+      <button id="aba-fin" class="aba">💰 Grana</button>
     </nav>
+    <div id="view-fin" hidden>
+      <button id="btn-fin-gasto" class="grande">➖ Gastei</button>
+      <div class="linha-botoes">
+        <button id="btn-fin-entrada">➕ Entrou</button>
+        <button id="btn-fin-guardar">🎯 Guardar</button>
+        <button id="btn-fin-contar">🔢 Contar</button>
+      </div>
+      <div id="fin-conteudo"></div>
+    </div>
     <div id="view-vendas" hidden>
       <div id="vendas-conteudo"></div>
     </div>
@@ -107,7 +117,7 @@
 <!-- despejo por voz -->
 <dialog id="dlg-despejo">
   <h2>🎤 Despejar</h2>
-  <p class="nota">Toque no microfone do teclado e fale tudo de uma vez, do jeito que vier. No bom dia o Claude separa em tarefas, com seção e prazo. (Nada do Projeto Aurora aqui.)</p>
+  <p class="nota">Toque no microfone do teclado e fale tudo de uma vez, do jeito que vier. No bom dia o Claude separa em tarefas, com seção e prazo. (Nada secreto aqui.)</p>
   <textarea id="d-texto" rows="7" placeholder="ex.: amanhã ligar pro Marcos da NF, sexta pagar o fulano, ver grade do Olympikus 42..."></textarea>
   <label><span>📷 Ou uma foto (papel, boleto, anotação, print). Opcional</span><input id="d-foto" type="file" accept="image/*"></label>
   <div class="botoes">
@@ -154,7 +164,24 @@
   </div>
 </dialog>
 
+<!-- finanças: gasto / entrada / guardar / contagem -->
+<dialog id="dlg-fin">
+  <h2 id="fin-titulo">➖ Gasto</h2>
+  <label>Valor (R$)<input id="fin-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+  <label id="fin-l-forma">Como pagou / de onde<select id="fin-forma"></select></label>
+  <label id="fin-l-cat">Categoria<select id="fin-cat"></select></label>
+  <label id="fin-l-pote">O que contou<select id="fin-pote"><option value="dinheiro">💵 Dinheiro em casa (dia a dia)</option><option value="meta">🎯 Cofre da meta</option></select></label>
+  <label>Dia<input id="fin-data" type="date"></label>
+  <label id="fin-l-texto">Descrição (opcional)<input id="fin-texto" type="text" placeholder="ex.: diarista, pastel na feira"></label>
+  <p id="fin-dica" class="nota"></p>
+  <div class="botoes">
+    <button id="fin-excluir" class="perigo" hidden>Excluir</button>
+    <button id="fin-cancelar">Cancelar</button>
+    <button id="fin-salvar" class="primario">Salvar</button>
+  </div>
+</dialog>
+
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261223h"></script>
+<script src="app.js?v=20261225a"></script>
 </body>
 </html>
