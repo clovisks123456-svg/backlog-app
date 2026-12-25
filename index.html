@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261225a">
+<link rel="stylesheet" href="app.css?v=20261225b">
 <title>Backlog</title>
 </head>
 <body>
@@ -61,7 +61,23 @@
       <button id="aba-diario" class="aba">💪 Diário</button>
       <button id="aba-vendas" class="aba">📊 Vendas</button>
       <button id="aba-fin" class="aba">💰 Grana</button>
+      <button id="aba-cal" class="aba so-pc">📅 Calendário</button>
     </nav>
+    <div id="view-cal" hidden>
+      <div class="cal-topo">
+        <button id="cal-ant" class="cal-nav" title="Anterior (segure um card aqui pra voltar)">‹</button>
+        <button id="cal-hoje">Hoje</button>
+        <button id="cal-prox" class="cal-nav" title="Próximo (segure um card aqui pra avançar)">›</button>
+        <h2 id="cal-titulo"></h2>
+        <div class="cal-modos">
+          <button class="cal-modo" data-modo="dia">Dia</button>
+          <button class="cal-modo" data-modo="semana">Semana</button>
+          <button class="cal-modo" data-modo="mes">Mês</button>
+        </div>
+      </div>
+      <div id="cal-corpo"></div>
+      <p class="nota">Clique num dia pra ver o dia inteiro. Clique num card pra editar. Arraste os cards pra mudar a data (segure em cima de ‹ › pra virar o período).</p>
+    </div>
     <div id="view-fin" hidden>
       <button id="btn-fin-gasto" class="grande">➖ Gastei</button>
       <div class="linha-botoes">
@@ -182,6 +198,6 @@
 </dialog>
 
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261225a"></script>
+<script src="app.js?v=20261225b"></script>
 </body>
 </html>

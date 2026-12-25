@@ -73,7 +73,8 @@ let semana = null, semanaAberta = null; // semana.json (só leitura); null = aut
 let aprov = null, shaAprov = null; // aprovacoes.json
 let fin = null, finResumo = null;  // financas.json / financas_resumo.json
 let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
-  : ["diario", "bomdia", "vendas", "fin"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA) : "backlog";
+  : ["diario", "bomdia", "vendas", "fin"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA)
+  : localStorage.getItem(K_ABA) === "cal" && window.matchMedia("(min-width: 900px)").matches ? "cal" : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
 let editandoId = null;
@@ -305,6 +306,7 @@ async function mudar(fn, mensagem) {
     if (novoSha) {
       dados = atual.d; sha = novoSha;
       render();
+      if (aba === "cal") renderCal();
       status("Salvo ✓");
       setTimeout(() => status(""), 1500);
       return;
@@ -1197,8 +1199,184 @@ function salvarFin() {
   }, `${ed ? "edita" : "+"} ${finTipo} ${fmtR(valor)}`));
 }
 
+// ---------- calendário (só em tela de PC; veio do dashboard local em 25/12) ----------
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const DIAS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+const K_CAL = "bk_cal_modo";
+let calModo = ["dia", "semana", "mes"].includes(localStorage.getItem(K_CAL)) ? localStorage.getItem(K_CAL) : "mes";
+let calRef = null, calArrastando = null, calVirando = null;
+const paraData = (s) => { const [a, m, d] = s.split("-").map(Number); return new Date(a, m - 1, d); };
+const isoD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const somaDias = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const inicioSemana = (d) => somaDias(d, -d.getDay());
+function horaItem(it) {
+  if (it.hora) return it.hora;
+  const m = `${it.texto} ${it.detalhe || ""}`.match(/\b([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)?)(?![\w/])/);
+  return m ? `${m[1].padStart(2, "0")}:${m[2] || m[3] || "00"}` : "";
+}
+function itensDoDia(s) {
+  return (dados ? dados.itens : []).filter((i) => i.prazo === s)
+    .sort((a, b) => (a.feito - b.feito) || (horaItem(a) || "99").localeCompare(horaItem(b) || "99"));
+}
+function opMudarPrazo(id, prazo) {
+  return mudar((d) => {
+    const it = achar(d, id);
+    if (!it) return;
+    it.prazo = prazo || null;
+    if (!it.prazo) delete it.repete;
+  }, `data - ${(achar(dados, id) || {}).texto || id}`.slice(0, 60));
+}
+// card arrastável; compacto = só o texto (mês)
+function cardCal(it, compacto, mostrarData) {
+  const atras = !it.feito && it.prazo && it.prazo < hojeISO();
+  const c = el("div", `cal-card cor-${atras ? "atrasado" : it.secao}${it.feito ? " feito" : ""}${compacto ? " mini" : ""}`);
+  c.draggable = true;
+  c.dataset.id = it.id;
+  if (!compacto) {
+    const cb = el("input");
+    cb.type = "checkbox"; cb.checked = !!it.feito;
+    cb.addEventListener("click", (e) => { e.stopPropagation(); executar(() => opMarcar(it.id, cb.checked)); });
+    c.appendChild(cb);
+  }
+  const h = horaItem(it);
+  const t = el("span", "cal-txt", (h ? h + " · " : "") + it.texto);
+  c.appendChild(t);
+  if (mostrarData && it.prazo) c.appendChild(el("span", "cal-sub", (atras ? "atrasado · " : "") + fmtData(it.prazo).slice(0, 5)));
+  c.title = it.detalhe || it.texto;
+  c.addEventListener("click", (e) => { e.stopPropagation(); abrirDialogo(it); });
+  return c;
+}
+function alvoSoltar(elem, prazo) { elem.dataset.soltar = prazo; return elem; }
+function renderCal() {
+  const box = $("cal-corpo");
+  if (!box) return;
+  box.replaceChildren();
+  if (!dados) return;
+  if (!calRef) calRef = paraData(hojeISO());
+  const HOJE = hojeISO();
+  document.querySelectorAll(".cal-modo").forEach((b) => b.classList.toggle("ativa", b.dataset.modo === calModo));
+  if (calModo === "mes") {
+    $("cal-titulo").textContent = `${MESES[calRef.getMonth()][0].toUpperCase()}${MESES[calRef.getMonth()].slice(1)} ${calRef.getFullYear()}`;
+    const cab = el("div", "cal-grade cal-cab");
+    DIAS.forEach((d) => cab.appendChild(el("div", "", d)));
+    const grade = el("div", "cal-grade");
+    const ini = new Date(calRef.getFullYear(), calRef.getMonth(), 1), fim = new Date(calRef.getFullYear(), calRef.getMonth() + 1, 0);
+    for (let d = inicioSemana(ini); d <= fim || d.getDay() !== 0; d = somaDias(d, 1)) {
+      const s = isoD(d), its = itensDoDia(s);
+      const cel = alvoSoltar(el("div", `cal-dia${s === HOJE ? " hoje" : ""}${d.getMonth() !== calRef.getMonth() ? " fora" : ""}`), s);
+      cel.appendChild(el("div", "cal-num", String(d.getDate())));
+      its.slice(0, 4).forEach((it) => cel.appendChild(cardCal(it, true)));
+      if (its.length > 4) cel.appendChild(el("div", "cal-mais", `+${its.length - 4} mais`));
+      cel.addEventListener("click", () => { calRef = paraData(s); setCalModo("dia"); });
+      grade.appendChild(cel);
+    }
+    box.append(cab, grade);
+  } else if (calModo === "semana") {
+    const ini = inicioSemana(calRef), fim = somaDias(ini, 6);
+    $("cal-titulo").textContent = `${ini.getDate()} ${MESES[ini.getMonth()].slice(0, 3)} – ${fim.getDate()} ${MESES[fim.getMonth()].slice(0, 3)} ${fim.getFullYear()}`;
+    const grade = el("div", "cal-grade semana");
+    for (let i = 0; i < 7; i++) {
+      const d = somaDias(ini, i), s = isoD(d), its = itensDoDia(s);
+      const col = alvoSoltar(el("div", `cal-dia col${s === HOJE ? " hoje" : ""}`), s);
+      const cab = el("button", "cal-num grande", `${DIAS[d.getDay()]} ${d.getDate()}`);
+      cab.addEventListener("click", () => { calRef = d; setCalModo("dia"); });
+      col.appendChild(cab);
+      its.forEach((it) => col.appendChild(cardCal(it, false)));
+      if (!its.length) col.appendChild(el("div", "cal-mais", "—"));
+      grade.appendChild(col);
+    }
+    box.appendChild(grade);
+  } else {
+    const s = isoD(calRef), its = itensDoDia(s);
+    $("cal-titulo").textContent = `${DIAS[calRef.getDay()]}, ${calRef.getDate()} de ${MESES[calRef.getMonth()]}${s === HOJE ? " (hoje)" : ""}`;
+    const lista = alvoSoltar(el("div", "cal-lista-dia"), s);
+    its.forEach((it) => lista.appendChild(cardCal(it, false)));
+    if (!its.length) lista.appendChild(el("p", "nota", "Nada marcado pra este dia."));
+    box.appendChild(lista);
+    if (s === HOJE) {
+      const at = dados.itens.filter((i) => !i.feito && i.prazo && i.prazo < HOJE).sort((a, b) => a.prazo.localeCompare(b.prazo));
+      if (at.length) {
+        box.appendChild(el("div", "secao atras", `Atrasados (${at.length})`));
+        at.forEach((it) => box.appendChild(cardCal(it, false, true)));
+      }
+    }
+    const novo = el("button", "link", "+ Adicionar tarefa neste dia");
+    novo.addEventListener("click", () => { abrirDialogo(null); $("f-prazo").value = s; });
+    box.appendChild(novo);
+  }
+  // bandeja "Sem data"
+  const sem = dados.itens.filter((i) => !i.feito && !i.prazo);
+  const band = alvoSoltar(el("div", "cal-bandeja"), "");
+  const topo = el("div", "cal-band-topo");
+  topo.append(el("b", "", `Sem data (${sem.length})`), el("span", "nota", "arraste pra um dia pra dar a data · solte aqui pra tirar a data"));
+  band.appendChild(topo);
+  for (const [k, rot] of SECOES) {
+    const g = sem.filter((i) => i.secao === k);
+    if (!g.length) continue;
+    band.appendChild(el("div", "nota", `${rot} (${g.length})`));
+    const gr = el("div", "cal-band-grade");
+    g.forEach((it) => gr.appendChild(cardCal(it, false)));
+    band.appendChild(gr);
+  }
+  if (!sem.length) band.appendChild(el("p", "nota", "Tudo tem data. 🎉"));
+  box.appendChild(band);
+}
+function setCalModo(m) { calModo = m; localStorage.setItem(K_CAL, m); renderCal(); }
+function moverCal(n) {
+  if (!calRef) calRef = paraData(hojeISO());
+  calRef = calModo === "mes" ? new Date(calRef.getFullYear(), calRef.getMonth() + n, 1) : somaDias(calRef, calModo === "semana" ? 7 * n : n);
+  renderCal();
+}
+function ligarCalendario() {
+  $("cal-ant").addEventListener("click", () => moverCal(-1));
+  $("cal-prox").addEventListener("click", () => moverCal(1));
+  $("cal-hoje").addEventListener("click", () => { calRef = paraData(hojeISO()); renderCal(); });
+  document.querySelectorAll(".cal-modo").forEach((b) => b.addEventListener("click", () => setCalModo(b.dataset.modo)));
+  const v = $("view-cal");
+  const limpar = () => {
+    calArrastando = null;
+    clearInterval(calVirando); calVirando = null;
+    v.classList.remove("arrastando");
+    v.querySelectorAll(".soltar-aqui").forEach((x) => x.classList.remove("soltar-aqui"));
+  };
+  v.addEventListener("dragstart", (e) => {
+    const c = e.target.closest(".cal-card");
+    if (!c) return;
+    calArrastando = c.dataset.id;
+    e.dataTransfer.setData("text/plain", calArrastando);
+    e.dataTransfer.effectAllowed = "move";
+    setTimeout(() => v.classList.add("arrastando"), 0);
+  });
+  v.addEventListener("dragover", (e) => {
+    const a = e.target.closest("[data-soltar]");
+    if (!calArrastando || !a) return;
+    e.preventDefault();
+    v.querySelectorAll(".soltar-aqui").forEach((x) => { if (x !== a) x.classList.remove("soltar-aqui"); });
+    a.classList.add("soltar-aqui");
+  });
+  v.addEventListener("drop", (e) => {
+    const a = e.target.closest("[data-soltar]"), id = calArrastando;
+    limpar();
+    if (!a || !id) return;
+    e.preventDefault();
+    const it = achar(dados, id);
+    if (it && (it.prazo || "") !== a.dataset.soltar) executar(() => opMudarPrazo(id, a.dataset.soltar));
+  });
+  // segurar o card em cima de ‹ ou › vira o período
+  for (const [bid, n] of [["cal-ant", -1], ["cal-prox", 1]]) {
+    const b = $(bid);
+    b.addEventListener("dragover", (e) => { if (calArrastando) e.preventDefault(); });
+    b.addEventListener("dragenter", () => { if (calArrastando && !calVirando) calVirando = setInterval(() => moverCal(n), 700); });
+    b.addEventListener("dragleave", () => { clearInterval(calVirando); calVirando = null; });
+  }
+  document.addEventListener("dragend", limpar);
+}
+
 function trocarAba(nova) {
   aba = nova;
+  $("view-cal").hidden = nova !== "cal";
+  $("aba-cal").classList.toggle("ativa", nova === "cal");
+  if (nova === "cal") renderCal();
   localStorage.setItem(K_ABA, nova);
   $("view-backlog").hidden = nova !== "backlog";
   $("view-diario").hidden = nova !== "diario";
@@ -1210,7 +1388,8 @@ function trocarAba(nova) {
   $("aba-bomdia").classList.toggle("ativa", nova === "bomdia");
   $("aba-vendas").classList.toggle("ativa", nova === "vendas");
   $("aba-fin").classList.toggle("ativa", nova === "fin");
-  $("btn-despejar").hidden = $("btn-novo").hidden = nova !== "backlog";
+  $("btn-despejar").hidden = nova !== "backlog";
+  $("btn-novo").hidden = nova !== "backlog" && nova !== "cal";
 }
 function abrirRefeicao(reg) {
   editandoReg = reg && reg.id ? reg : null;
@@ -1268,6 +1447,7 @@ async function carregar() {
   renderBomdia();
   renderVendas();
   renderFin();
+  if (aba === "cal") renderCal();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
 
@@ -1320,6 +1500,7 @@ function trancar() {
   vendas = null; aprov = null; shaAprov = null; semana = null; fin = null; finResumo = null;
   $("vendas-conteudo").replaceChildren();
   $("fin-conteudo").replaceChildren();
+  $("cal-corpo").replaceChildren();
   $("lista").replaceChildren();
   $("bomdia-conteudo").replaceChildren();
   $("diario-lista").replaceChildren();
@@ -1348,6 +1529,8 @@ function iniciar() {
   $("aba-bomdia").addEventListener("click", () => trocarAba("bomdia"));
   $("aba-vendas").addEventListener("click", () => trocarAba("vendas"));
   $("aba-fin").addEventListener("click", () => trocarAba("fin"));
+  $("aba-cal").addEventListener("click", () => trocarAba("cal"));
+  ligarCalendario();
 
   // finanças
   for (const [k, r] of FORMAS) { const o = el("option", "", r); o.value = k; $("fin-forma").appendChild(o); }
