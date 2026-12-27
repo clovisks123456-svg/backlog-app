@@ -14,7 +14,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="app.css?v=20261227b">
+<link rel="stylesheet" href="app.css?v=20261227c">
 <title>Backlog</title>
 </head>
 <body>
@@ -186,7 +186,7 @@
   <label>Valor (R$)<input id="fin-valor" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
   <label id="fin-l-forma"><span id="fin-l-forma-rot">Como pagou / de onde</span><select id="fin-forma"></select></label>
   <label id="fin-l-cat">Categoria<select id="fin-cat"></select></label>
-  <label id="fin-l-pote"><span id="fin-l-pote-rot">O que contou</span><select id="fin-pote"><option value="dinheiro">💵 Carteira</option><option value="cofre">🔒 Cofre de casa</option></select></label>
+  <label id="fin-l-pote"><span id="fin-l-pote-rot">O que contou</span><select id="fin-pote"><option value="dinheiro">💵 Carteira</option><option value="cofre">🔒 Cofre de casa</option><option value="pix">🏦 Conta do banco (saldo)</option></select></label>
   <label>Dia<input id="fin-data" type="date"></label>
   <label id="fin-l-texto">Descrição (opcional)<input id="fin-texto" type="text" placeholder="ex.: diarista, pastel na feira"></label>
   <p id="fin-dica" class="nota"></p>
@@ -198,6 +198,6 @@
 </dialog>
 
 <!-- ?v= força o iPhone a baixar a versão nova: trocar a cada deploy -->
-<script src="app.js?v=20261227b"></script>
+<script src="app.js?v=20261227c"></script>
 </body>
 </html>

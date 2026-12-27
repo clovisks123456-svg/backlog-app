@@ -41,7 +41,7 @@ const metaValor = () => Number(cfgFin().meta_valor) || 0;
 const metaNome = () => String(cfgFin().meta_nome || "Meta");
 // "dinheiro" = carteira (chave antiga mantida pra não quebrar lançamentos já feitos)
 const FORMAS = [["dinheiro", "💵 Carteira"], ["cofre", "🔒 Cofre"], ["pix", "🏦 Pix/débito"], ["cartao", "💳 Cartão"]];
-const POTES_DINHEIRO = ["dinheiro", "cofre"];
+const POTES_DINHEIRO = ["dinheiro", "cofre", "pix"];  // "pix" = saldo da conta do banco
 const CATEGORIAS = [
   ["comer_fora", "🍽️ Comer fora / delivery"], ["mercado", "🛒 Mercado"], ["diarista", "🧹 Diarista"],
   ["carro", "🚗 Carro / combustível"], ["casa", "🏠 Casa / contas"], ["saude", "💊 Saúde / farmácia"],
@@ -1092,16 +1092,29 @@ function renderFin() {
   const r = finResumo;
 
   // potes
-  const sd = saldoPote(lanc, "dinheiro"), sc = saldoPote(lanc, "cofre");
+  const sd = saldoPote(lanc, "dinheiro"), sc = saldoPote(lanc, "cofre"), sb = saldoPote(lanc, "pix");
   const TETO = tetoCartao();
   const gastosMes = lanc.filter((l) => l.tipo === "gasto" && l.data.slice(0, 7) === mes);
   const totMes = gastosMes.reduce((s, l) => s + l.valor, 0);
+  const num = (v) => v === null ? "—" : fmtR0(v), dica = (v) => v === null ? "toque em 🔢 Contar" : "";
+  box.appendChild(el("div", "secao", "💰 Saldos"));
   const g = el("div", "placar");
-  g.append(cartaoNum("💵 carteira", sd === null ? "—" : fmtR0(sd), sd === null ? "toque em 🔢 Contar" : ""),
-    cartaoNum("🔒 cofre", sc === null ? "—" : fmtR0(sc), sc === null ? "toque em 🔢 Contar" : ""),
-    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
+  g.append(cartaoNum("💵 carteira", num(sd), dica(sd)), cartaoNum("🔒 cofre", num(sc), dica(sc)), cartaoNum("🏦 conta", num(sb), dica(sb)));
   box.appendChild(g);
-  if (sd !== null || sc !== null) box.appendChild(el("p", "nota", `💵+🔒 total em dinheiro: ${fmtR0((sd || 0) + (sc || 0))}`));
+  // cartão: fatura fechada (a pagar) + fatura aberta (parcelas já lançadas + o que ele lançou no app depois do fechamento)
+  const desde = r && r.aberta_desde;
+  const futura = r && (r.futuras || [])[0];
+  const noApp = desde ? lanc.filter((l) => l.tipo === "gasto" && l.forma === "cartao" && l.data >= desde).reduce((s, l) => s + l.valor, 0) : 0;
+  const aberta = futura ? futura.valor + noApp : null;
+  const g2 = el("div", "placar");
+  g2.append(cartaoNum("💳 a pagar", r && r.proxima ? fmtR0(r.proxima.valor) : "—", r && r.proxima ? `vence ${fmtData(r.proxima.vencimento).slice(0, 5)}` : ""),
+    cartaoNum("💳 fatura aberta", aberta === null ? "—" : fmtR0(aberta), futura ? `${futura.mes.slice(5, 7)}/${futura.mes.slice(2, 4)} até agora` : ""),
+    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
+  box.appendChild(g2);
+  const notas = [];
+  if (sd !== null || sc !== null || sb !== null) notas.push(`💵+🔒+🏦 total: ${fmtR0((sd || 0) + (sc || 0) + (sb || 0))}`);
+  if (futura && desde) notas.push(`fatura aberta = ${fmtR0(futura.valor)} de parcelas + ${fmtR0(noApp)} lançados no app desde ${fmtData(desde).slice(0, 5)}`);
+  if (notas.length) box.appendChild(el("p", "nota", notas.join(" · ")));
 
   // cartão (do PC)
   if (r && r.proxima) {
@@ -1163,7 +1176,7 @@ function renderFin() {
 }
 let finTipo = "gasto", editandoFin = null;
 const TITULOS_FIN = { gasto: "➖ Gasto", entrada: "➕ Entrada", guardar: "🎯 Guardar", tirar_meta: "🎯 Tirar da meta", contagem: "🔢 Contar o que tem", mover: "🔁 Mover dinheiro" };
-const rotuloPote = (p) => p === "meta" ? "🎯 " + metaNome() : p === "cofre" ? "🔒 cofre" : "💵 carteira";
+const rotuloPote = (p) => p === "meta" ? "🎯 " + metaNome() : p === "cofre" ? "🔒 cofre" : p === "pix" ? "🏦 conta" : "💵 carteira";
 function abrirFin(tipo, l) {
   finTipo = tipo; editandoFin = l || null;
   $("fin-titulo").textContent = (l ? "Editar · " : "") + TITULOS_FIN[tipo];
