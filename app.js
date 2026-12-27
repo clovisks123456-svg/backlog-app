@@ -1092,18 +1092,16 @@ function renderFin() {
   const r = finResumo;
 
   // potes
-  const sd = saldoPote(lanc, "dinheiro"), sc = saldoPote(lanc, "cofre"), sa = saldoPote(lanc, "meta");
-  const TETO = tetoCartao(), META = metaValor();
+  const sd = saldoPote(lanc, "dinheiro"), sc = saldoPote(lanc, "cofre");
+  const TETO = tetoCartao();
   const gastosMes = lanc.filter((l) => l.tipo === "gasto" && l.data.slice(0, 7) === mes);
   const totMes = gastosMes.reduce((s, l) => s + l.valor, 0);
   const g = el("div", "placar");
   g.append(cartaoNum("💵 carteira", sd === null ? "—" : fmtR0(sd), sd === null ? "toque em 🔢 Contar" : ""),
     cartaoNum("🔒 cofre", sc === null ? "—" : fmtR0(sc), sc === null ? "toque em 🔢 Contar" : ""),
-    cartaoNum(`🎯 ${metaNome()}`, sa === null ? "—" : fmtR0(sa), META ? `meta ${fmtR0(META)}` : ""));
+    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
   box.appendChild(g);
-  const emCasa = (sd || 0) + (sc || 0);
-  box.appendChild(el("p", "nota", `💵+🔒 em dinheiro: ${sd === null && sc === null ? "—" : fmtR0(emCasa)} · 📆 lançado no mês: ${fmtR0(totMes)} em ${gastosMes.length} gasto(s)`));
-  if (sa !== null && META) linhaBarra(box, "🎯 Caminho da meta", sa, META, false);
+  if (sd !== null || sc !== null) box.appendChild(el("p", "nota", `💵+🔒 total em dinheiro: ${fmtR0((sd || 0) + (sc || 0))}`));
 
   // cartão (do PC)
   if (r && r.proxima) {
@@ -1551,7 +1549,6 @@ function iniciar() {
   for (const [k, r] of CATEGORIAS) { const o = el("option", "", r); o.value = k; $("fin-cat").appendChild(o); }
   $("btn-fin-gasto").addEventListener("click", () => abrirFin("gasto"));
   $("btn-fin-entrada").addEventListener("click", () => abrirFin("entrada"));
-  $("btn-fin-guardar").addEventListener("click", () => abrirFin("guardar"));
   $("btn-fin-contar").addEventListener("click", () => abrirFin("contagem"));
   $("btn-fin-mover").addEventListener("click", () => abrirFin("mover"));
   $("fin-cancelar").addEventListener("click", () => $("dlg-fin").close());
