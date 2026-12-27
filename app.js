@@ -39,7 +39,9 @@ const cfgFin = () => (finResumo && finResumo.config) || {};
 const tetoCartao = () => Number(cfgFin().teto_cartao) || 0;
 const metaValor = () => Number(cfgFin().meta_valor) || 0;
 const metaNome = () => String(cfgFin().meta_nome || "Meta");
-const FORMAS = [["dinheiro", "💵 Dinheiro"], ["pix", "🏦 Pix/débito"], ["cartao", "💳 Cartão"]];
+// "dinheiro" = carteira (chave antiga mantida pra não quebrar lançamentos já feitos)
+const FORMAS = [["dinheiro", "💵 Carteira"], ["cofre", "🔒 Cofre"], ["pix", "🏦 Pix/débito"], ["cartao", "💳 Cartão"]];
+const POTES_DINHEIRO = ["dinheiro", "cofre"];
 const CATEGORIAS = [
   ["comer_fora", "🍽️ Comer fora / delivery"], ["mercado", "🛒 Mercado"], ["diarista", "🧹 Diarista"],
   ["carro", "🚗 Carro / combustível"], ["casa", "🏠 Casa / contas"], ["saude", "💊 Saúde / farmácia"],
@@ -1058,10 +1060,13 @@ function saldoPote(lanc, pote) {
   for (const l of ord) {
     if (l.tipo === "contagem" && l.pote === pote) { saldo = l.valor; continue; }
     if (saldo === null) continue;  // antes da 1ª contagem não dá pra saber
-    if (pote === "dinheiro") {
-      if (l.forma === "dinheiro" && l.tipo === "gasto") saldo -= l.valor;
-      if (l.forma === "dinheiro" && l.tipo === "entrada") saldo += l.valor;
-      if (l.forma === "dinheiro" && l.tipo === "guardar") saldo -= l.valor;
+    if (l.tipo === "mover") {
+      if (l.forma === pote) saldo -= l.valor;
+      if (l.pote === pote) saldo += l.valor;
+    } else if (POTES_DINHEIRO.includes(pote)) {
+      if (l.forma === pote && l.tipo === "gasto") saldo -= l.valor;
+      if (l.forma === pote && l.tipo === "entrada") saldo += l.valor;
+      if (l.forma === pote && l.tipo === "guardar") saldo -= l.valor;
     } else if (pote === "meta") {
       if (l.tipo === "guardar") saldo += l.valor;
       if (l.tipo === "tirar_meta") saldo -= l.valor;
@@ -1087,15 +1092,17 @@ function renderFin() {
   const r = finResumo;
 
   // potes
-  const sd = saldoPote(lanc, "dinheiro"), sa = saldoPote(lanc, "meta");
+  const sd = saldoPote(lanc, "dinheiro"), sc = saldoPote(lanc, "cofre"), sa = saldoPote(lanc, "meta");
   const TETO = tetoCartao(), META = metaValor();
   const gastosMes = lanc.filter((l) => l.tipo === "gasto" && l.data.slice(0, 7) === mes);
   const totMes = gastosMes.reduce((s, l) => s + l.valor, 0);
   const g = el("div", "placar");
-  g.append(cartaoNum("💵 dinheiro em casa", sd === null ? "—" : fmtR0(sd), sd === null ? "toque em 🔢 Contar" : ""),
-    cartaoNum(`🎯 ${metaNome()}`, sa === null ? "—" : fmtR0(sa), META ? `meta ${fmtR0(META)}` : ""),
-    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
+  g.append(cartaoNum("💵 carteira", sd === null ? "—" : fmtR0(sd), sd === null ? "toque em 🔢 Contar" : ""),
+    cartaoNum("🔒 cofre", sc === null ? "—" : fmtR0(sc), sc === null ? "toque em 🔢 Contar" : ""),
+    cartaoNum(`🎯 ${metaNome()}`, sa === null ? "—" : fmtR0(sa), META ? `meta ${fmtR0(META)}` : ""));
   box.appendChild(g);
+  const emCasa = (sd || 0) + (sc || 0);
+  box.appendChild(el("p", "nota", `💵+🔒 em dinheiro: ${sd === null && sc === null ? "—" : fmtR0(emCasa)} · 📆 lançado no mês: ${fmtR0(totMes)} em ${gastosMes.length} gasto(s)`));
   if (sa !== null && META) linhaBarra(box, "🎯 Caminho da meta", sa, META, false);
 
   // cartão (do PC)
@@ -1130,12 +1137,13 @@ function renderFin() {
   if (!ult.length) box.appendChild(el("p", "nota", "Nada ainda. Comece com 🔢 Contar: quanto tem em dinheiro em casa e no cofre."));
   for (const l of ult) {
     const c = el("button", "venda-linha fin-linha");
-    const desc = l.tipo === "contagem" ? `🔢 contagem: ${l.pote === "meta" ? "🎯 " + metaNome() : "💵 dinheiro"}`
+    const desc = l.tipo === "contagem" ? `🔢 contagem: ${rotuloPote(l.pote)}`
+      : l.tipo === "mover" ? `🔁 ${rotulo(FORMAS, l.forma)} → ${rotuloPote(l.pote)}${l.texto ? " · " + l.texto : ""}`
       : l.tipo === "guardar" ? `🎯 guardou (${metaNome()})`
       : l.tipo === "tirar_meta" ? `🎯 tirou (${metaNome()})`
       : l.tipo === "entrada" ? `➕ ${l.texto || "entrada"}`
       : `${rotulo(CATEGORIAS, l.cat)}${l.texto ? " · " + l.texto : ""}`;
-    const sinal = l.tipo === "gasto" ? "−" : l.tipo === "contagem" ? "=" : "+";
+    const sinal = l.tipo === "gasto" ? "−" : l.tipo === "contagem" ? "=" : l.tipo === "mover" ? "⇄" : "+";
     c.append(el("span", "venda-pos", `${fmtData(l.data).slice(0, 5)} ${l.tipo === "gasto" || l.tipo === "entrada" ? rotulo(FORMAS, l.forma).split(" ")[0] : ""}`),
       el("span", "venda-tit", desc), el("span", "venda-val" + (l.tipo === "gasto" ? "" : " fin-pos"), `${sinal} ${fmtR(l.valor)}`));
     c.addEventListener("click", () => abrirFin(l.tipo, l));
@@ -1156,21 +1164,25 @@ function renderFin() {
   }
 }
 let finTipo = "gasto", editandoFin = null;
-const TITULOS_FIN = { gasto: "➖ Gasto", entrada: "➕ Entrada", guardar: "🎯 Guardar", tirar_meta: "🎯 Tirar da meta", contagem: "🔢 Contar o que tem" };
+const TITULOS_FIN = { gasto: "➖ Gasto", entrada: "➕ Entrada", guardar: "🎯 Guardar", tirar_meta: "🎯 Tirar da meta", contagem: "🔢 Contar o que tem", mover: "🔁 Mover dinheiro" };
+const rotuloPote = (p) => p === "meta" ? "🎯 " + metaNome() : p === "cofre" ? "🔒 cofre" : "💵 carteira";
 function abrirFin(tipo, l) {
   finTipo = tipo; editandoFin = l || null;
   $("fin-titulo").textContent = (l ? "Editar · " : "") + TITULOS_FIN[tipo];
   $("fin-valor").value = l ? String(l.valor).replace(".", ",") : "";
   $("fin-data").value = l ? l.data : hojeISO();
   $("fin-texto").value = l ? l.texto || "" : "";
-  $("fin-forma").value = l && l.forma ? l.forma : tipo === "entrada" || tipo === "guardar" ? "dinheiro" : "dinheiro";
+  $("fin-forma").value = l && l.forma ? l.forma : tipo === "mover" ? "cofre" : "dinheiro";
   $("fin-cat").value = l && l.cat ? l.cat : "comer_fora";
   $("fin-pote").value = l && l.pote ? l.pote : "dinheiro";
-  $("fin-l-forma").hidden = !["gasto", "entrada", "guardar"].includes(tipo);
+  $("fin-l-forma").hidden = !["gasto", "entrada", "guardar", "mover"].includes(tipo);
+  $("fin-l-forma-rot").textContent = tipo === "mover" ? "De onde sai" : tipo === "entrada" ? "Onde entrou" : "Como pagou / de onde";
   $("fin-l-cat").hidden = tipo !== "gasto";
-  $("fin-l-pote").hidden = tipo !== "contagem";
+  $("fin-l-pote").hidden = !["contagem", "mover"].includes(tipo);
+  $("fin-l-pote-rot").textContent = tipo === "mover" ? "Pra onde vai" : "O que contou";
   $("fin-l-texto").hidden = tipo === "contagem";
-  $("fin-dica").textContent = tipo === "contagem" ? "Conte o dinheiro e digite o total. O app passa a calcular o saldo a partir daqui (entrada em dinheiro soma, gasto em dinheiro tira)."
+  $("fin-dica").textContent = tipo === "contagem" ? "Conte só esse lugar (carteira OU cofre) e digite o total. O app passa a calcular o saldo dele a partir daqui."
+    : tipo === "mover" ? "ex.: tirei R$200 do cofre pra carteira (De: 🔒 Cofre → Pra: 💵 Carteira), ou saquei no caixa (De: 🏦 Pix/débito → Pra: 💵 Carteira)."
     : tipo === "guardar" ? `De onde saiu o dinheiro guardado (${metaNome()}).`
     : tipo === "entrada" ? "ex.: retirada, transferência, alguém pagou a parte dele." : "";
   $("fin-excluir").hidden = !l;
@@ -1181,9 +1193,11 @@ function salvarFin() {
   const valor = lerValor($("fin-valor").value);
   if (!(valor >= 0 && valor < 1e6) || (finTipo !== "contagem" && !valor)) { $("fin-valor").focus(); return; }
   const campos = { tipo: finTipo, valor, data: $("fin-data").value || hojeISO() };
-  if (["gasto", "entrada", "guardar"].includes(finTipo)) campos.forma = $("fin-forma").value;
+  if (["gasto", "entrada", "guardar", "mover"].includes(finTipo)) campos.forma = $("fin-forma").value;
   if (finTipo === "gasto") campos.cat = $("fin-cat").value;
-  if (finTipo === "contagem") campos.pote = $("fin-pote").value;
+  if (["contagem", "mover"].includes(finTipo)) campos.pote = $("fin-pote").value;
+  if (finTipo === "mover" && campos.forma === campos.pote) { $("fin-pote").focus(); return; }
+  if (finTipo === "mover" && !valor) { $("fin-valor").focus(); return; }
   if (finTipo !== "contagem") campos.texto = $("fin-texto").value.trim();
   const ed = editandoFin;
   $("dlg-fin").close();
@@ -1539,6 +1553,7 @@ function iniciar() {
   $("btn-fin-entrada").addEventListener("click", () => abrirFin("entrada"));
   $("btn-fin-guardar").addEventListener("click", () => abrirFin("guardar"));
   $("btn-fin-contar").addEventListener("click", () => abrirFin("contagem"));
+  $("btn-fin-mover").addEventListener("click", () => abrirFin("mover"));
   $("fin-cancelar").addEventListener("click", () => $("dlg-fin").close());
   $("fin-salvar").addEventListener("click", salvarFin);
   $("fin-excluir").addEventListener("click", () => {
