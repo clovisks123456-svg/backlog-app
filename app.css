@@ -140,6 +140,22 @@ button.fin-linha { width: 100%; text-align: left; background: none; border: none
 .fin-pos { color: var(--verde); }
 #view-fin { display: flex; flex-direction: column; gap: 8px; }
 #view-fin[hidden] { display: none; }
+/* metas */
+.meta-card { flex-direction: column; align-items: stretch; }
+.meta-topo { display: flex; align-items: center; gap: 12px; }
+.meta-topo .seq-txt { white-space: pre-line; }
+.meta-grade { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 8px; }
+.meta-dia { padding: 6px 0; font-size: 13px; border-radius: 8px; background: var(--fundo); color: var(--fraco); }
+.meta-dia.ok { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 700; }
+.meta-dia.nao { background: transparent; border-color: var(--fraco); color: var(--fraco); text-decoration: line-through; }
+.meta-dia.hoje { outline: 2px solid var(--laranja); outline-offset: 1px; }
+.meta-dia:disabled { opacity: .3; }
+.meta-hist { display: flex; gap: 5px; margin-top: 6px; }
+.meta-bola { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--fraco); }
+.meta-bola.ok { background: var(--verde); border-color: var(--verde); }
+.meta-bola.atual { border-color: var(--laranja); }
+.item.feito-hoje .check { background: var(--verde); border-color: var(--verde); }
+.item.feito-meta .prazo { color: var(--verde); }
 /* calendário: só em tela de PC */
 .so-pc { display: none; }
 @media (min-width: 900px) {

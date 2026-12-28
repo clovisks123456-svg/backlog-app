@@ -34,6 +34,7 @@ const ARQ_VENDAS = "vendas.json", ARQ_APROV = "aprovacoes.json";
 const ARQ_SEMANA = "semana.json"; // resumo da semana, domingo 19h30 (agente no PC)
 // Finanças: financas.json (app grava) + financas_resumo.json (PC grava, faturas do cartão).
 const ARQ_FIN = "financas.json", ARQ_FIN_RESUMO = "financas_resumo.json";
+const ARQ_METAS = "metas.json"; // metas 2027: rotinas, marcos e marcações (o app grava)
 // Teto do cartão, valor e nome da meta: NÃO ficam no código (repo público). Vêm do financas_resumo.json (privado).
 const cfgFin = () => (finResumo && finResumo.config) || {};
 const tetoCartao = () => Number(cfgFin().teto_cartao) || 0;
@@ -74,8 +75,9 @@ let vendas = null;     // vendas.json (só leitura)
 let semana = null, semanaAberta = null; // semana.json (só leitura); null = automático
 let aprov = null, shaAprov = null; // aprovacoes.json
 let fin = null, finResumo = null;  // financas.json / financas_resumo.json
+let metas = null;                  // metas.json
 let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
-  : ["diario", "bomdia", "vendas", "fin"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA)
+  : ["diario", "bomdia", "vendas", "fin", "metas"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA)
   : localStorage.getItem(K_ABA) === "cal" && window.matchMedia("(min-width: 900px)").matches ? "cal" : "backlog";
 const regAbertos = new Set();
 let escondidoEm = 0;
@@ -1224,6 +1226,168 @@ function salvarFin() {
   }, `${ed ? "edita" : "+"} ${finTipo} ${fmtR(valor)}`));
 }
 
+// ---------- metas 2027 (28/12) ----------
+// metas.json fica SÓ no repo privado: nomes das rotinas, marcos e a poupança vêm de lá.
+// Este código é público, então não tem nenhum texto pessoal aqui.
+// marcas[dia][rotina] = "ok" | "nao". Rotina "dia" conta dias ✔ no mês (não sequência: um ✘ não zera nada).
+async function lerMetas() {
+  const a = await lerArquivo(ARQ_METAS);
+  if (!a) return { d: { versao: 1, rotinas: [], marcos: [], marcas: {} }, sha: null };
+  const d = JSON.parse(a.texto);
+  d.rotinas = d.rotinas || []; d.marcos = d.marcos || []; d.marcas = d.marcas || {};
+  return { d, sha: a.sha };
+}
+async function mudarMetas(fn, mensagem) {
+  status("Salvando…");
+  for (let tentativa = 0; tentativa < 4; tentativa++) {
+    const atual = await lerMetas();
+    fn(atual.d);
+    atual.d.atualizado_em = agoraISO();
+    const bytes = new TextEncoder().encode(JSON.stringify(atual.d, null, 2));
+    const novoSha = await gravarArquivo(ARQ_METAS, bytes, atual.sha, `metas (iPhone): ${mensagem}`);
+    if (novoSha) {
+      metas = atual.d;
+      renderMetas();
+      status("Salvo ✓");
+      setTimeout(() => status(""), 1500);
+      return;
+    }
+  }
+  throw new Error("Não consegui salvar (conflito). Toque em ⟳ e tente de novo.");
+}
+const marca = (dia, id) => (metas && metas.marcas[dia] || {})[id] || "";
+// vazio → ✔ → ✘ → vazio (rotina diária); vazio ↔ ✔ (semanal/mensal)
+function opMarcarMeta(dia, id, ciclo) {
+  return mudarMetas((d) => {
+    const m = d.marcas[dia] = d.marcas[dia] || {};
+    const prox = ciclo ? { "": "ok", ok: "nao", nao: "" }[m[id] || ""] : m[id] ? "" : "ok";
+    if (prox) m[id] = prox; else delete m[id];
+    if (!Object.keys(m).length) delete d.marcas[dia];
+  }, `${id} ${dia}`);
+}
+function diasDoMes(mesIso) {
+  const [a, m] = mesIso.split("-").map(Number);
+  const n = new Date(a, m, 0).getDate();
+  return Array.from({ length: n }, (_, i) => `${mesIso}-${String(i + 1).padStart(2, "0")}`);
+}
+function contarMarcas(id, desde, ate) {
+  let n = 0;
+  for (const [dia, m] of Object.entries(metas.marcas)) if (dia >= desde && dia <= ate && m[id] === "ok") n++;
+  return n;
+}
+function blocoRotinaDia(box, r) {
+  const hoje = hojeISO(), mes = hoje.slice(0, 7);
+  const dias = diasDoMes(mes);
+  const ok = dias.filter((d) => marca(d, r.id) === "ok").length;
+  const card = el("div", "seq-card meta-card");
+  const topo = el("div", "meta-topo");
+  topo.append(el("span", "seq-n", String(ok)), el("span", "seq-txt", `${r.rot}\ndias ✔ em ${MESES[Number(mes.slice(5, 7)) - 1]}`));
+  const grade = el("div", "meta-grade");
+  for (const d of dias) {
+    const m = marca(d, r.id);
+    const b = el("button", "meta-dia" + (m ? " " + m : "") + (d === hoje ? " hoje" : ""), String(Number(d.slice(8))));
+    if (d > hoje) b.disabled = true;
+    else b.addEventListener("click", () => executar(() => opMarcarMeta(d, r.id, true)));
+    grade.appendChild(b);
+  }
+  card.append(topo, grade);
+  if (r.dica) card.appendChild(el("p", "nota", r.dica));
+  box.appendChild(card);
+}
+function blocoRotinaPeriodo(box, r) {
+  const hoje = hojeISO();
+  const ini = r.freq === "mes" ? hoje.slice(0, 7) + "-01" : segundaDaSemana(hoje);
+  const n = contarMarcas(r.id, ini, hoje), alvo = Number(r.alvo) || 1;
+  const feitoHoje = marca(hoje, r.id) === "ok";
+  const linha = el("div", "item meta-linha" + (n >= alvo ? " feito-meta" : ""));
+  const txt = el("div", "txt");
+  txt.append(el("div", "", r.rot), el("div", "prazo", `${n}/${alvo} ${r.freq === "mes" ? "neste mês" : "nesta semana"}${r.dica ? " · " + r.dica : ""}`));
+  // últimas 6 semanas (ou 6 meses): bolinha cheia = bateu o alvo
+  const hist = el("div", "meta-hist");
+  for (let i = 5; i >= 0; i--) {
+    let a, b;
+    if (r.freq === "mes") {
+      const dt = new Date(); dt.setDate(1); dt.setMonth(dt.getMonth() - i);
+      a = isoD(dt); b = isoD(new Date(dt.getFullYear(), dt.getMonth() + 1, 0));
+    } else {
+      a = isoD(somaDias(paraData(segundaDaSemana(hoje)), -7 * i)); b = isoD(somaDias(paraData(a), 6));
+    }
+    const bateu = contarMarcas(r.id, a, b) >= alvo;
+    hist.appendChild(el("span", "meta-bola" + (bateu ? " ok" : "") + (i === 0 ? " atual" : "")));
+  }
+  txt.appendChild(hist);
+  const btn = el("button", "check", feitoHoje ? "✓" : "");
+  btn.title = "fiz hoje";
+  btn.addEventListener("click", () => executar(() => opMarcarMeta(hoje, r.id, false)));
+  const l = el("div", "linha");
+  l.append(btn, txt);
+  linha.appendChild(l);
+  if (feitoHoje) linha.classList.add("feito-hoje");
+  box.appendChild(linha);
+}
+function renderMetas() {
+  const box = $("metas-conteudo");
+  box.replaceChildren();
+  if (!metas) { box.appendChild(el("p", "nota", "Carregando…")); return; }
+  const hoje = hojeISO();
+  const ativas = metas.rotinas.filter((r) => !r.desde || r.desde <= hoje);
+  const depois = metas.rotinas.filter((r) => r.desde && r.desde > hoje);
+
+  // números do ano
+  const p = metas.poupanca;
+  const pesos = diario ? pesosPorDia(diario.registros) : [];
+  const ultPeso = pesos.length ? pesos[pesos.length - 1][1] : null;
+  const prox = (metas.peso_marcos || []).find(([data, kg]) => data >= hoje && (ultPeso === null || ultPeso > kg));
+  box.appendChild(el("div", "secao", "📈 Números do ano"));
+  const g = el("div", "placar");
+  if (p) g.appendChild(cartaoNum(p.nome || "poupança", fmtR0(p.guardado), p.meta ? `${Math.round((p.guardado / p.meta) * 100)}% de ${fmtR0(p.meta)}` : ""));
+  g.appendChild(cartaoNum("⚖️ peso", ultPeso === null ? "—" : fmtKg(ultPeso), prox ? `meta ${prox[1]} até ${fmtData(prox[0]).slice(0, 5)}` : ""));
+  if (prox && ultPeso !== null) g.appendChild(cartaoNum("falta", fmtKg(Math.max(0, ultPeso - prox[1])) + " kg", `até ${fmtData(prox[0]).slice(0, 5)}`));
+  box.appendChild(g);
+  if (p) {
+    linhaBarra(box, `${p.nome || "poupança"}${p.atualizado ? " · atualizado " + fmtData(p.atualizado).slice(0, 5) : ""}`, p.guardado, p.meta || p.guardado, false);
+    const b = el("button", "link", "✏️ atualizar quanto já tem guardado");
+    b.addEventListener("click", () => {
+      const v = lerValor(prompt("Quanto tem guardado hoje (total)?", String(p.guardado).replace(".", ",")) || "");
+      if (!(v >= 0 && v < 1e7)) return;
+      executar(() => mudarMetas((d) => { d.poupanca.guardado = v; d.poupanca.atualizado = hojeISO(); }, "poupança atualizada"));
+    });
+    box.appendChild(b);
+  }
+
+  // rotinas
+  const diarias = ativas.filter((r) => r.freq === "dia"), periodicas = ativas.filter((r) => r.freq !== "dia");
+  if (diarias.length) {
+    box.appendChild(el("div", "secao", "📆 Todo dia (toque no dia: ✔ → ✘ → limpa)"));
+    for (const r of diarias) blocoRotinaDia(box, r);
+  }
+  if (periodicas.length) {
+    box.appendChild(el("div", "secao", "🔁 Rotinas (toque no círculo quando fizer)"));
+    for (const r of periodicas) blocoRotinaPeriodo(box, r);
+  }
+  if (depois.length) box.appendChild(el("p", "nota", "Começam depois: " + depois.map((r) => `${r.rot} (${fmtData(r.desde).slice(0, 5)})`).join(" · ")));
+
+  // marcos
+  if (metas.marcos.length) {
+    box.appendChild(el("div", "secao", "🏁 Marcos do ano"));
+    for (const m of metas.marcos) {
+      const c = el("div", "item" + (m.feito ? " feito" : ""));
+      const l = el("div", "linha");
+      const btn = el("button", "check", m.feito ? "✓" : "");
+      btn.addEventListener("click", () => executar(() => mudarMetas((d) => {
+        const x = d.marcos.find((y) => y.id === m.id);
+        if (x) { x.feito = !x.feito; x.feito_em = x.feito ? hojeISO() : undefined; }
+      }, `marco ${m.id}`)));
+      const t = el("div", "txt");
+      t.append(el("div", "", m.rot), el("div", "prazo", m.quando || ""));
+      l.append(btn, t);
+      c.appendChild(l);
+      box.appendChild(c);
+    }
+  }
+  if (!metas.rotinas.length && !metas.marcos.length) box.appendChild(el("p", "nota", "Sem metas ainda. Peça pro Claude preencher."));
+}
+
 // ---------- calendário (só em tela de PC; veio do dashboard local em 25/12) ----------
 const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const DIAS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -1408,6 +1572,8 @@ function trocarAba(nova) {
   $("view-bomdia").hidden = nova !== "bomdia";
   $("view-vendas").hidden = nova !== "vendas";
   $("view-fin").hidden = nova !== "fin";
+  $("view-metas").hidden = nova !== "metas";
+  $("aba-metas").classList.toggle("ativa", nova === "metas");
   $("aba-backlog").classList.toggle("ativa", nova === "backlog");
   $("aba-diario").classList.toggle("ativa", nova === "diario");
   $("aba-bomdia").classList.toggle("ativa", nova === "bomdia");
@@ -1454,10 +1620,11 @@ async function executar(acao) {
 async function carregar() {
   status("Carregando…");
   const lerJson = (c) => lerArquivo(c).then((a) => (a ? JSON.parse(a.texto) : null));
-  const [r, rd, lt, bd, vd, ap, sm, fn, fr] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
+  const [r, rd, lt, bd, vd, ap, sm, fn, fr, mt] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
     lerLeituras().catch(() => null), lerBomdia().catch(() => null), lerJson(ARQ_VENDAS).catch(() => null),
     lerAprov().catch(() => null), lerJson(ARQ_SEMANA).catch(() => null), lerFin().catch(() => null),
-    lerJson(ARQ_FIN_RESUMO).catch(() => null)]);
+    lerJson(ARQ_FIN_RESUMO).catch(() => null), lerMetas().catch(() => null)]);
+  metas = mt ? mt.d : null;
   fin = fn ? fn.d : null;
   finResumo = fr;
   dados = r.d; sha = r.sha;
@@ -1472,6 +1639,7 @@ async function carregar() {
   renderBomdia();
   renderVendas();
   renderFin();
+  renderMetas();
   if (aba === "cal") renderCal();
   status(rd ? "" : "Backlog ok, mas não consegui ler o diário. Toque em ⟳.");
 }
@@ -1522,8 +1690,9 @@ async function salvarConfig() {
 }
 function trancar() {
   token = null; dados = null; sha = null; diario = null; shaDiario = null; leituras = {}; bomdia = null;
-  vendas = null; aprov = null; shaAprov = null; semana = null; fin = null; finResumo = null;
+  vendas = null; aprov = null; shaAprov = null; semana = null; fin = null; finResumo = null; metas = null;
   $("vendas-conteudo").replaceChildren();
+  $("metas-conteudo").replaceChildren();
   $("fin-conteudo").replaceChildren();
   $("cal-corpo").replaceChildren();
   $("lista").replaceChildren();
@@ -1554,6 +1723,7 @@ function iniciar() {
   $("aba-bomdia").addEventListener("click", () => trocarAba("bomdia"));
   $("aba-vendas").addEventListener("click", () => trocarAba("vendas"));
   $("aba-fin").addEventListener("click", () => trocarAba("fin"));
+  $("aba-metas").addEventListener("click", () => trocarAba("metas"));
   $("aba-cal").addEventListener("click", () => trocarAba("cal"));
   ligarCalendario();
 
