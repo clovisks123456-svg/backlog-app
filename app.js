@@ -75,6 +75,7 @@ let vendas = null;     // vendas.json (só leitura)
 let semana = null, semanaAberta = null; // semana.json (só leitura); null = automático
 let aprov = null, shaAprov = null; // aprovacoes.json
 let fin = null, finResumo = null;  // financas.json / financas_resumo.json
+let cotacoes = null;               // cotacoes.json (PC grava: cotação pública da cripto em R$)
 let metas = null;                  // metas.json
 let aba = location.hash === "#bomdia" ? "bomdia"   // veio do toque na notificação
   : ["diario", "bomdia", "vendas", "fin", "metas"].includes(localStorage.getItem(K_ABA)) ? localStorage.getItem(K_ABA)
@@ -1118,6 +1119,7 @@ function renderFin() {
   if (sd !== null || sc !== null || sb !== null) notas.push(`💵+🔒+🏦 total: ${fmtR0((sd || 0) + (sc || 0) + (sb || 0))}`);
   if (futura && desde) notas.push(`fatura aberta = ${fmtR(futura.valor)} de parcelas + ${fmtR(noApp)} lançados no app desde ${fmtData(desde).slice(0, 5)}`);
   if (notas.length) box.appendChild(el("p", "nota", notas.join(" · ")));
+  renderCripto(box);
 
   // cartão (do PC)
   if (r && r.proxima) {
@@ -1225,6 +1227,53 @@ function salvarFin() {
       d.lancamentos.push({ id: novoId(), hora: agoraISO().slice(11, 16), ...campos });
     }
   }, `${ed ? "edita" : "+"} ${finTipo} ${fmtR(valor)}`));
+}
+
+// ---------- 📈 investimentos / cripto (30/12) ----------
+// Ele lança só a QUANTIDADE de cada moeda (financas.json, "cripto": {"ETH": 0.12}). O PC grava a cotação
+// pública em reais no cotacoes.json a cada 15 min. Nenhuma chave de corretora no app.
+const fmtQtd = (n) => Number(n).toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+function lerQtd(txt) {
+  const s = String(txt || "").trim().replace(/\s/g, "").replace(",", ".");
+  if (!/^\d*\.?\d+$/.test(s)) return NaN;
+  return Number(s);
+}
+function renderCripto(box) {
+  const cart = Object.entries((fin && fin.cripto) || {}).filter(([, q]) => q > 0);
+  const precos = (cotacoes && cotacoes.precos) || {};
+  box.appendChild(el("div", "secao", "📈 Investimentos"));
+  if (cart.length) {
+    const g = el("div", "placar");
+    let total = 0, temPreco = false;
+    for (const [s, q] of cart.sort()) {
+      const p = precos[s];
+      const v = p ? q * p.brl : null;
+      if (v !== null) { total += v; temPreco = true; }
+      const varTxt = p ? `${p.var24h > 0 ? "+" : ""}${String(p.var24h).replace(".", ",")}% em 24h` : "sem cotação ainda";
+      g.appendChild(cartaoNum(`${fmtQtd(q)} ${s}`, v === null ? "—" : fmtR(v), varTxt,
+        "centavos" + (p ? (p.var24h >= 0 ? " bom" : " ruim") : "")));
+    }
+    if (cart.length > 1 && temPreco) g.appendChild(cartaoNum("total", fmtR(total), "", "centavos"));
+    box.appendChild(g);
+    if (cotacoes && cotacoes.gerado_em) {
+      box.appendChild(el("p", "nota", `cotação ${cotacoes.fonte || ""} de ${fmtData(cotacoes.gerado_em.slice(0, 10)).slice(0, 5)} ${cotacoes.gerado_em.slice(11, 16)} (o PC atualiza a cada 15 min)`));
+    }
+  } else {
+    box.appendChild(el("p", "nota", "Nenhuma moeda lançada ainda."));
+  }
+  const b = el("button", "link", "✏️ atualizar quanto tenho de uma moeda");
+  b.addEventListener("click", () => {
+    const s = (prompt("Qual moeda? (ex.: ETH, BTC, SOL)") || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{2,10}$/.test(s)) return;
+    const atual = (fin && fin.cripto && fin.cripto[s]) || 0;
+    const q = lerQtd(prompt(`Quanto ${s} você tem hoje? (total, ex.: 0,0523). 0 tira da lista.`, atual ? String(atual).replace(".", ",") : "") || "");
+    if (!(q >= 0 && q < 1e12)) return;
+    executar(() => mudarFin((d) => {
+      d.cripto = d.cripto || {};
+      if (q > 0) d.cripto[s] = q; else delete d.cripto[s];
+    }, `cripto ${s} ${q}`));
+  });
+  box.appendChild(b);
 }
 
 // ---------- metas 2027 (28/12) ----------
@@ -1621,11 +1670,12 @@ async function executar(acao) {
 async function carregar() {
   status("Carregando…");
   const lerJson = (c) => lerArquivo(c).then((a) => (a ? JSON.parse(a.texto) : null));
-  const [r, rd, lt, bd, vd, ap, sm, fn, fr, mt] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
+  const [r, rd, lt, bd, vd, ap, sm, fn, fr, mt, ct] = await Promise.all([lerGitHub(), lerDiario().catch(() => null),
     lerLeituras().catch(() => null), lerBomdia().catch(() => null), lerJson(ARQ_VENDAS).catch(() => null),
     lerAprov().catch(() => null), lerJson(ARQ_SEMANA).catch(() => null), lerFin().catch(() => null),
-    lerJson(ARQ_FIN_RESUMO).catch(() => null), lerMetas().catch(() => null)]);
+    lerJson(ARQ_FIN_RESUMO).catch(() => null), lerMetas().catch(() => null), lerJson("cotacoes.json").catch(() => null)]);
   metas = mt ? mt.d : null;
+  cotacoes = ct;
   fin = fn ? fn.d : null;
   finResumo = fr;
   dados = r.d; sha = r.sha;
