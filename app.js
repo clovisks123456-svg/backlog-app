@@ -1109,13 +1109,14 @@ function renderFin() {
   const noApp = desde ? lanc.filter((l) => l.tipo === "gasto" && l.forma === "cartao" && l.data >= desde).reduce((s, l) => s + l.valor, 0) : 0;
   const aberta = futura ? futura.valor + noApp : null;
   const g2 = el("div", "placar");
-  g2.append(cartaoNum("💳 a pagar", r && r.proxima ? fmtR0(r.proxima.valor) : "—", r && r.proxima ? `vence ${fmtData(r.proxima.vencimento).slice(0, 5)}` : ""),
-    cartaoNum("💳 fatura aberta", aberta === null ? "—" : fmtR0(aberta), futura ? `${futura.mes.slice(5, 7)}/${futura.mes.slice(2, 4)} até agora` : ""),
-    cartaoNum("📆 lançado no mês", fmtR0(totMes), `${gastosMes.length} gasto(s)`));
+  // cartão com centavos (30/12): pra bater certinho com o app do banco
+  g2.append(cartaoNum("💳 a pagar", r && r.proxima ? fmtR(r.proxima.valor) : "—", r && r.proxima ? `vence ${fmtData(r.proxima.vencimento).slice(0, 5)}` : "", "centavos"),
+    cartaoNum("💳 fatura aberta", aberta === null ? "—" : fmtR(aberta), futura ? `${futura.mes.slice(5, 7)}/${futura.mes.slice(2, 4)} até agora` : "", "centavos"),
+    cartaoNum("📆 lançado no mês", fmtR(totMes), `${gastosMes.length} gasto(s)`, "centavos"));
   box.appendChild(g2);
   const notas = [];
   if (sd !== null || sc !== null || sb !== null) notas.push(`💵+🔒+🏦 total: ${fmtR0((sd || 0) + (sc || 0) + (sb || 0))}`);
-  if (futura && desde) notas.push(`fatura aberta = ${fmtR0(futura.valor)} de parcelas + ${fmtR0(noApp)} lançados no app desde ${fmtData(desde).slice(0, 5)}`);
+  if (futura && desde) notas.push(`fatura aberta = ${fmtR(futura.valor)} de parcelas + ${fmtR(noApp)} lançados no app desde ${fmtData(desde).slice(0, 5)}`);
   if (notas.length) box.appendChild(el("p", "nota", notas.join(" · ")));
 
   // cartão (do PC)
