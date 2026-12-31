@@ -835,6 +835,18 @@ async function ativarAviso() {
   throw new Error("Não consegui gravar o aviso no GitHub. Tenta de novo.");
 }
 
+// Item do resumo. Notícia termina com "🔗 https://...": o link vira um "abrir ↗" (só https).
+function bdItem(texto) {
+  const m = texto.match(/^(.*?)\s*🔗\s*(https:\/\/\S+)$/u);
+  const item = el("div", "bd-item", "• " + (m ? m[1] : texto));
+  if (m) {
+    const a = el("a", "bd-link", "abrir ↗");
+    a.href = m[2]; a.target = "_blank"; a.rel = "noopener noreferrer";
+    item.append(" ", a);
+  }
+  return item;
+}
+
 function renderBomdia() {
   const box = $("bomdia-conteudo");
   box.replaceChildren();
@@ -855,7 +867,7 @@ function renderBomdia() {
     const t = linha.trim();
     if (!t) continue;
     if (t.startsWith("## ")) card.appendChild(el("div", "bd-titulo", t.slice(3)));
-    else if (t.startsWith("- ")) card.appendChild(el("div", "bd-item", "• " + t.slice(2)));
+    else if (t.startsWith("- ")) card.appendChild(bdItem(t.slice(2)));
     else card.appendChild(el("p", "bd-p", t));
   }
   if (card.childNodes.length) box.appendChild(card);
@@ -925,7 +937,7 @@ function cartaoTexto(texto) {
     const t = linha.trim();
     if (!t) continue;
     if (t.startsWith("## ")) card.appendChild(el("div", "bd-titulo", t.slice(3)));
-    else if (t.startsWith("- ")) card.appendChild(el("div", "bd-item", "• " + t.slice(2)));
+    else if (t.startsWith("- ")) card.appendChild(bdItem(t.slice(2)));
     else card.appendChild(el("p", "bd-p", t));
   }
   return card;

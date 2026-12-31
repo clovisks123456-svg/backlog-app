@@ -76,6 +76,7 @@ button.icone { background: none; border: none; font-size: 22px; padding: 4px 8px
 .bd-card { background: var(--card); border: 1px solid var(--borda); border-radius: 12px; padding: 4px 14px 12px; }
 .bd-titulo { font-weight: 700; font-size: 16px; margin: 14px 0 4px; }
 .bd-item { font-size: 15px; margin: 4px 0 4px 2px; line-height: 1.35; }
+.bd-link { color: var(--azul, #0a84ff); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .bd-p { font-size: 15px; margin: 4px 0; line-height: 1.4; }
 .bd-aviso { color: var(--laranja); font-size: 14px; font-weight: 600; }
 .bd-bruto { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--fraco);
